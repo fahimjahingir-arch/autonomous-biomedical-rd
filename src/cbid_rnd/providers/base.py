@@ -132,11 +132,16 @@ class Provider(ABC):
     def is_installed(self) -> bool:
         return shutil.which(self.binary) is not None
 
-    def run(self, req: ProviderRequest, _token: object = None, on_start=None) -> ProviderResult:
+    @staticmethod
+    def verify_gateway_token(token: object) -> None:
+        """Every adapter (real or test double) calls this first: providers run only via the router/gateway."""
         from .router import _GATEWAY_TOKEN, GatewayBypassError
 
-        if _token is not _GATEWAY_TOKEN:  # Phase D audit A1: no direct provider execution
+        if token is not _GATEWAY_TOKEN:  # Phase D audit A1: no direct provider execution
             raise GatewayBypassError("providers may only be run by the router on behalf of ModelGateway")
+
+    def run(self, req: ProviderRequest, _token: object = None, on_start=None) -> ProviderResult:
+        self.verify_gateway_token(_token)
         if not self.is_installed():
             return ProviderResult(self.name, Outcome.UNAVAILABLE, detail=f"binary {self.binary!r} not found")
         workdir = Path(req.cwd) if req.cwd else Path.cwd()

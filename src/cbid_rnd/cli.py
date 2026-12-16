@@ -591,7 +591,10 @@ def cmd_funnel(ctx, a):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="cbid", description="CBID autonomous R&D system")
+    p = argparse.ArgumentParser(prog="cbid", description="Autonomous biomedical R&D orchestration system")
+    p.add_argument(
+        "--root", type=Path, help="working directory for state, logs and config/ (default: $CBID_ROOT or the cwd)"
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create/migrate DB and install recurring tasks").set_defaults(fn=cmd_init)
     sub.add_parser("status").set_defaults(fn=cmd_status)
@@ -735,6 +738,9 @@ def build_parser() -> argparse.ArgumentParser:
     au = sub.add_parser("audit")
     au.add_argument("--limit", type=int, default=30)
     au.set_defaults(fn=cmd_audit)
+    sub.add_parser(
+        "demo", help="offline demonstration with MOCK providers and SYNTHETIC data (default root: ./demo-run)"
+    )
     return p
 
 
@@ -743,7 +749,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "approvals" and args.action != "list" and args.id is None:
         print("approval id required", file=sys.stderr)
         return 2
-    ctx = build_context()
+    if args.cmd == "demo":  # builds its own context with MOCK providers; never touches real CLIs
+        from .demo import run_demo
+
+        run_demo((args.root or Path.cwd() / "demo-run").resolve())
+        return 0
+    ctx = build_context(root=args.root)
     try:
         return int(args.fn(ctx, args) or 0)
     except (ValueError, RuntimeError) as e:
