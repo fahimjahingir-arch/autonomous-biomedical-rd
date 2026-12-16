@@ -213,7 +213,7 @@ def extract_evidence(ctx: Context, task: Task) -> dict[str, Any]:
             )
             continue
         quant = {k: f.get(k) for k in ("value", "unit", "population", "study_design", "sample_size", "quote")}
-        fid = ctx.db.execute(
+        fid = ctx.db.insert(
             "INSERT INTO findings(project_id,task_id,statement,evidence_level,quantitative,citation_ids,provider,created_at) "
             "VALUES(?,?,?,?,?,?,?,?)",
             (
@@ -226,7 +226,7 @@ def extract_evidence(ctx: Context, task: Task) -> dict[str, Any]:
                 out.provider,
                 now(),
             ),
-        ).lastrowid
+        )
         accepted.append(fid)
     if rejected:
         ctx.db.record_failure(

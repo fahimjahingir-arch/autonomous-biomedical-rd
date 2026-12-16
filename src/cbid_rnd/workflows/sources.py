@@ -299,10 +299,10 @@ class PubMed:
 
     def abstracts(self, pmids: list[str]) -> dict[str, str]:
         if len(pmids) > self.BATCH:
-            out: dict[str, str] = {}
+            merged: dict[str, str] = {}
             for i in range(0, len(pmids), self.BATCH):
-                out.update(self.abstracts(pmids[i : i + self.BATCH]))
-            return out
+                merged.update(self.abstracts(pmids[i : i + self.BATCH]))
+            return merged
         if not pmids:
             return {}
         status, body = self.http.get(

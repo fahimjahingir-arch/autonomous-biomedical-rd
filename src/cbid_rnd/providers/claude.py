@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from .base import Outcome, Provider, ProviderRequest, ProviderResult, classify_failure
 from .runner import ProcResult
@@ -54,7 +55,7 @@ class ClaudeProvider(Provider):
                 text=raw[:2000],
                 detail=f"non-JSON CLI output (rc={proc.returncode}): {proc.stderr[-300:]}",
             )
-        meta = {
+        meta: dict[str, Any] = {
             k: obj.get(k)
             for k in ("session_id", "num_turns", "terminal_reason", "subtype", "api_error_status", "duration_api_ms")
             if k in obj
@@ -62,11 +63,12 @@ class ClaudeProvider(Provider):
         usage = obj.get("usage") or {}
         # Claude reports uncached input separately from prompt-cache reads/writes; total input is their sum.
         parts = [usage.get(k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
-        meta["tokens"] = {"output_tokens": usage.get("output_tokens")}
+        tokens: dict[str, Any] = {"output_tokens": usage.get("output_tokens")}
+        meta["tokens"] = tokens
         if isinstance(usage.get("cache_read_input_tokens"), (int, float)):
-            meta["tokens"]["cached_input_tokens"] = usage["cache_read_input_tokens"]
+            tokens["cached_input_tokens"] = usage["cache_read_input_tokens"]
         if any(isinstance(x, (int, float)) for x in parts):
-            meta["tokens"]["input_tokens"] = sum(x for x in parts if isinstance(x, (int, float)))
+            tokens["input_tokens"] = sum(x for x in parts if isinstance(x, (int, float)))
         meta["models"] = sorted((obj.get("modelUsage") or {}).keys())
         text = obj.get("result") or ""
         if obj.get("is_error") or proc.returncode:

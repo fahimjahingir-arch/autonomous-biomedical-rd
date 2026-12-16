@@ -13,6 +13,7 @@ import re
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 
 from .base import Outcome, Provider, ProviderRequest, ProviderResult, classify_failure
 from .runner import ProcResult
@@ -87,7 +88,7 @@ class CodexProvider(Provider):
                 text=last[:2000],
                 detail=f"codex rc={proc.returncode} {kind.value}: {blob.strip()[-300:]}",
             )
-        meta = {"sandbox": "read-only" if not req.writable else self.sandbox}
+        meta: dict[str, Any] = {"sandbox": "read-only" if not req.writable else self.sandbox}
         # best effort: the codex exec transcript ends with "tokens used <n>"; shell steps start with "exec"
         transcript = f"{proc.stdout}\n{proc.stderr}".replace(self.stdin_for(req), "")
         m = re.findall(r"tokens used[:\s]*([\d,]+)", transcript, flags=re.I)

@@ -485,7 +485,7 @@ def funnel_harvest(ctx: Context, task: Task) -> dict[str, Any]:
             "recalls": len(rows),
             "firms": len(firms),
             "maude_reports_2024_2025": maude_total,
-            "root_causes": sorted({r.get("root_cause_description") for r in rows}),
+            "root_causes": sorted({rc for r in rows if (rc := r.get("root_cause_description"))}),
             "lanes": ["fda_recall"],
         }
         sig["cue_score"] = round(

@@ -88,7 +88,7 @@ class ApprovalManager:
                 row = self.db.one("SELECT id FROM approvals WHERE idempotency_key=?", (idempotency_key,))
                 if row:
                     return row["id"]
-            aid = self.db.execute(
+            aid = self.db.insert(
                 "INSERT INTO approvals(action_type,summary,payload,payload_sha256,status,requested_by,expires_at,"
                 "idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 (
@@ -102,7 +102,7 @@ class ApprovalManager:
                     idempotency_key,
                     now(),
                 ),
-            ).lastrowid
+            )
             self.db.audit(
                 requested_by, "approval.requested", f"approval:{aid}", action_type=action_type, summary=summary
             )

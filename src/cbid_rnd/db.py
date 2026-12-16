@@ -82,6 +82,13 @@ class Database:
     def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)
 
+    def insert(self, sql: str, params: tuple | dict = ()) -> int:
+        """Execute an INSERT and return the new row id (raises if no row was inserted)."""
+        rowid = self.conn.execute(sql, params).lastrowid
+        if rowid is None:
+            raise sqlite3.OperationalError("INSERT produced no row id")
+        return rowid
+
     def one(self, sql: str, params: tuple | dict = ()) -> sqlite3.Row | None:
         return self.conn.execute(sql, params).fetchone()
 

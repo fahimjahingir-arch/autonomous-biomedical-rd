@@ -239,11 +239,11 @@ class ProviderRouter:
     ) -> ProviderResult:
         provider = self.providers[name]
         started = now()
-        exec_id = self.db.execute(
+        exec_id = self.db.insert(
             "INSERT INTO provider_executions(task_id,provider,model,purpose,started_at,prompt_sha256) "
             "VALUES(?,?,?,?,?,?)",
             (task_id, name, req.model or provider.model or "default", req.purpose, started, req.prompt_sha256),
-        ).lastrowid
+        )
         try:
             result = provider.run(
                 req,

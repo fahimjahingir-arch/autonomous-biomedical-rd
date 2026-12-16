@@ -211,10 +211,10 @@ def store_opportunity(
         if existing:
             pid = existing["id"]  # idempotent on re-run
         else:
-            pid = ctx.db.execute(
+            pid = ctx.db.insert(
                 "INSERT INTO projects(slug,title,area,status,dossier,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
                 (slug, opp["title"][:200], opp.get("area") or area, "candidate", dumps(dossier), now(), now()),
-            ).lastrowid
+            )
             for e in good_ev:
                 ctx.db.execute(
                     "INSERT INTO findings(project_id,task_id,statement,evidence_level,quantitative,"

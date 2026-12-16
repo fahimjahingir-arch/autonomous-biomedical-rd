@@ -86,7 +86,7 @@ def record_decision(
             else []
         )
         did = int(
-            ctx.db.execute(
+            ctx.db.insert(
                 "INSERT INTO research_decisions(project_id,decision,status,rationale,evidence,conditions,source,consequential,"
                 "decided_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
@@ -101,7 +101,7 @@ def record_decision(
                     decided_by,
                     now(),
                 ),
-            ).lastrowid
+            )
         )
         if not consequential:  # a consequential proposal supersedes nothing until the director approves it
             _supersede(ctx, [r["id"] for r in prev], did)

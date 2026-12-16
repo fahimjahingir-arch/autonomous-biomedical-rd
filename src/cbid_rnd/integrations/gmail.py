@@ -242,11 +242,11 @@ class OutreachManager:
             row = self.db.one("SELECT id FROM contacts WHERE email_normalized=?", (em,))
             if row:
                 return row["id"]  # dedupe
-            cid = self.db.execute(
+            cid = self.db.insert(
                 "INSERT INTO contacts(name,email_normalized,affiliation,role,source_url,relevance,project_id,"
                 "created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (name, em, affiliation, role, source_url, relevance, project_id, now()),
-            ).lastrowid
+            )
             self.db.audit("system", "contact.added", f"contact:{cid}", source=source_url)
         return cid
 
@@ -285,11 +285,11 @@ class OutreachManager:
                 requested_by=requested_by,
                 idempotency_key=f"approval:{key}",
             )
-            comm_id = self.db.execute(
+            comm_id = self.db.insert(
                 "INSERT INTO communications(channel,direction,contact_id,subject,body,status,approval_id,idempotency_key,"
                 "created_at,updated_at) VALUES('gmail','outbound',?,?,?,'pending_approval',?,?,?,?)",
                 (contact_id, subject, body, aid, key, now(), now()),
-            ).lastrowid
+            )
         return comm_id
 
     # --- sending (approval-gated, execute-once) ---------------------------------------------
@@ -347,11 +347,11 @@ class OutreachManager:
                 # (Phase D audit C1/C2). The director reads the thread in Gmail and records de-identified
                 # feedback with record_feedback().
                 stored = f"[body not stored; read Gmail thread {t['thread_id']}, message {m['id']}]"
-                cid = self.db.execute(
+                cid = self.db.insert(
                     "INSERT INTO communications(channel,direction,contact_id,body,status,external_id,thread_id,"
                     "idempotency_key,category,created_at,updated_at) VALUES('gmail','inbound',?,?,'received',?,?,?,?,?,?)",
                     (t["contact_id"], stored, m["id"], t["thread_id"], key, category, now(), now()),
-                ).lastrowid
+                )
                 if category == "unsubscribe":
                     self.mark_do_not_contact(t["contact_id"])
                     self.db.execute(
@@ -381,11 +381,11 @@ class OutreachManager:
             if detect_phi(s):
                 raise OutreachError("feedback statement contains PHI")
             ids.append(
-                self.db.execute(
+                self.db.insert(
                     "INSERT INTO findings(project_id,statement,evidence_level,quantitative,created_at) "
                     "VALUES(?,?,?,?,?)",
                     (project_id, s, "clinician_feedback", dumps({"communication_id": inbound_comm_id}), now()),
-                ).lastrowid
+                )
             )
         self.db.execute(
             "UPDATE communications SET extracted_feedback=? WHERE id=?", (dumps(statements), inbound_comm_id)

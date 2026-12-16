@@ -220,11 +220,11 @@ def verified_citations(ctx, ids: list[int]) -> dict[int, Any]:
 
 def record_assessment(ctx, pid: int, kind: str, result: dict, trigger: str, task_id: str | None = None) -> int:
     return int(
-        ctx.db.execute(
+        ctx.db.insert(
             "INSERT INTO score_assessments(project_id,kind,method,score,detail,trigger,task_id,created_at) "
             "VALUES(?,?,?,?,?,?,?,?)",
             (pid, kind, result["method"], result["score"], dumps(result), trigger, task_id, now()),
-        ).lastrowid
+        )
     )
 
 

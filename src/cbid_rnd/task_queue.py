@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -190,10 +191,8 @@ class TaskQueue:
     # --- outcomes -----------------------------------------------------------------------
     def complete(self, task_id: str, result: Any, worker: str | None = None) -> None:
         # executed != validated: handlers report the state of their research deliverable separately
-        deliv = (
-            result.get("deliverable")
-            if isinstance(result, dict) and isinstance(result.get("deliverable"), dict)
-            else {}
+        deliv: dict[str, Any] = (
+            result["deliverable"] if isinstance(result, dict) and isinstance(result.get("deliverable"), dict) else {}
         )
         with self.db.tx():
             cur = self.db.execute(
@@ -364,7 +363,7 @@ class TaskQueue:
         )
         return int(self.db.scalar("SELECT id FROM recurring_tasks WHERE name=?", (name,)))
 
-    def materialize_recurring(self) -> list[str]:
+    def materialize_recurring(self) -> builtins.list[str]:
         """Enqueue due recurring tasks. Slot-based idempotency keys make this safe to call repeatedly."""
         created = []
         for r0 in self.db.all("SELECT id FROM recurring_tasks WHERE enabled=1 AND next_run<=?", (now(),)):

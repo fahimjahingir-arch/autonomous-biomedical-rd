@@ -172,11 +172,11 @@ def store_assumptions(ctx, pid: int, items: list[dict], source: str) -> list[int
         else:
             ids.append(
                 int(
-                    ctx.db.execute(
+                    ctx.db.insert(
                         "INSERT INTO assumptions(project_id,statement,status,importance,uncertainty,criterion,architecture,discriminates,"
                         "decision_if_false,validation_plan,source,created_at,updated_at) VALUES(?,?,'open',?,?,?,?,?,?,?,?,?,?)",
                         (pid, a["statement"][:1000]) + vals[:-1] + (now(), now()),
-                    ).lastrowid
+                    )
                 )
             )
     return ids
@@ -345,7 +345,7 @@ def save_artifact(
     path = d / f"{kind}_v{ver}.{ext}"
     path.write_text(content)
     return int(
-        ctx.db.execute(
+        ctx.db.insert(
             "INSERT INTO artifacts(project_id,kind,version,path,sha256,summary,experiment_id,origin,created_at) "
             "VALUES(?,?,?,?,?,?,?,?,?)",
             (
@@ -359,7 +359,7 @@ def save_artifact(
                 origin,
                 now(),
             ),
-        ).lastrowid
+        )
     )
 
 
@@ -498,7 +498,7 @@ def experiment_design(ctx: Context, task: Task) -> dict[str, Any]:
     )
     with ctx.db.tx():
         eid = int(
-            ctx.db.execute(
+            ctx.db.insert(
                 "INSERT INTO experiments(project_id,name,hypothesis,method,params,status,created_at,updated_at,preregistration,fidelity,"
                 "assumption_id,parent_id,architecture) VALUES(?,?,?,?,?,'planned',?,?,?,?,?,?,?)",
                 (
@@ -515,7 +515,7 @@ def experiment_design(ctx: Context, task: Task) -> dict[str, Any]:
                     p.get("parent_id"),
                     a["architecture"],
                 ),
-            ).lastrowid
+            )
         )
     d = _exp_dir(ctx, pid, eid)
     (d / "preregistration.json").write_text(json.dumps(pre, indent=1))
@@ -723,7 +723,7 @@ def design_decision(
     ctx, pid: int, kind: str, decision: str, rationale: str, eid: int | None, alternatives: Any = None
 ) -> int:
     return int(
-        ctx.db.execute(
+        ctx.db.insert(
             "INSERT INTO design_decisions(project_id,decision,rationale,alternatives,decided_by,created_at,kind,"
             "experiment_id) VALUES(?,?,?,?,?,?,?,?)",
             (
@@ -736,7 +736,7 @@ def design_decision(
                 kind,
                 eid,
             ),
-        ).lastrowid
+        )
     )
 
 
