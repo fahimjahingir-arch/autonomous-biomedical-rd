@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 EVIDENCE_STANDARD = """\
 OPERATING RULES (CBID autonomous R&D system - see docs/operating-protocol.md):
 - Never fabricate citations, numbers, clinical feedback, experimental results or prototype performance.
@@ -45,6 +47,11 @@ def system_for(role: str | None) -> str:
     return f"{role_text}\n\n{EVIDENCE_STANDARD}"
 
 
+_DELIMITER = re.compile(r"<\s*(/?)\s*untrusted_source", re.I)
+
+
 def untrusted(label: str, text: str, limit: int = 6000) -> str:
-    text = (text or "")[:limit].replace("</untrusted_source>", "</untrusted_source_>")
+    """Wrap retrieved text as data. Anything in it that looks like our delimiter (any case or spacing, opening or
+    closing) is defanged, so the content cannot end its own data block or open a fake trusted one."""
+    text = _DELIMITER.sub(lambda m: f"<{m.group(1)}untrusted_source_", (text or "")[:limit])
     return f'<untrusted_source id="{label}">\n{text}\n</untrusted_source>'
