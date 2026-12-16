@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"  # install exactly what uv.lock pins
+
+jobs:
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+
+  test:
+    name: Tests and evals (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync
+      - name: Allow unprivileged user namespaces for the sandbox jail (runner VM setting)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the sandbox interpreter
+        run: scripts/setup-sandbox-env.sh
+      - name: Sandbox isolation probe
+        run: uv run cbid --root "$RUNNER_TEMP/probe" sandbox-check
+      - name: Tests and evals (jail tests must run, not skip)
+        env:
+          CBID_REQUIRE_SANDBOX: "1"
+        run: uv run pytest --cov --cov-report=term --cov-report=xml
+      - name: Evaluation summary
+        run: uv run python -m evals --json evals-results.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Offline demo
+        run: uv run cbid --root "$RUNNER_TEMP/demo" demo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-py${{ matrix.python }}
+          path: |
+            coverage.xml
+            evals-results.json
+          retention-days: 14
+
+  package:
+    name: Build and install in a clean environment
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - name: Install the wheel into a fresh venv (no uv, no source tree)
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 -m venv wheel-env
+          wheel-env/bin/pip install --quiet "$GITHUB_WORKSPACE"/dist/*.whl
+          wheel-env/bin/cbid --help > /dev/null
+          wheel-env/bin/cbid --root "$RUNNER_TEMP/w" demo
+          wheel-env/bin/cbid --root "$RUNNER_TEMP/w" integrity
+      - name: Install the sdist into a fresh venv
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 -m venv sdist-env
+          sdist-env/bin/pip install --quiet "$GITHUB_WORKSPACE"/dist/*.tar.gz
+          sdist-env/bin/cbid --root "$RUNNER_TEMP/s" status
