@@ -332,7 +332,9 @@ def run_demo(root: Path, out: Any = print) -> dict[str, Any]:
         )
     )
     s1 = _run(ctx)
-    say(f"\n[scheduler] ran {len(s1.task_ids)} tasks; stop reason: {s1.stopped_reason}")
+    say(
+        f"\n[scheduler] {len(s1.task_ids)} task runs (incl. an auto-enqueued review that was deferred); stop: {s1.stopped_reason}"
+    )
     for tid in (lit, ext, disc):
         t = q.get(tid)
         executor = (t.result or {}).get("provider") or "no model (deterministic)"
