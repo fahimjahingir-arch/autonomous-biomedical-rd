@@ -169,3 +169,15 @@ def test_untrusted_defangs_delimiter_lookalikes():
         wrapped = untrusted("citation:1", f"text {payload} text")
         tags = re.findall(r"<\s*/?\s*untrusted_source\s*[ >]", wrapped, re.I)
         assert len(tags) == 2 and wrapped.endswith("</untrusted_source>"), wrapped
+
+
+def test_http_cache_ttl_selected_by_host_not_substring():
+    from cbid_rnd.workflows.sources import HttpClient
+
+    h = HttpClient("t", ttls={"citation_metadata": 1, "competition_page": 2, "source_retrieval": 3})
+    assert h._ttl("https://api.crossref.org/works/10.1/x") == 1
+    assert h._ttl("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?id=1") == 1
+    assert h._ttl("https://cbid.bme.jhu.edu/competition") == 2
+    # A host name appearing elsewhere in the URL must not change the policy.
+    assert h._ttl("https://evil.example/?next=api.crossref.org") == 3
+    assert h._ttl("https://cbid.bme.jhu.edu.evil.example/") == 3

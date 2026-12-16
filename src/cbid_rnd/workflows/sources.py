@@ -112,9 +112,11 @@ class HttpClient:
         self.ttls = ttls or {}
 
     def _ttl(self, url: str) -> int:
-        if "api.crossref.org" in url or "esummary.fcgi" in url:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if host == "api.crossref.org" or parts.path.endswith("/esummary.fcgi"):
             return int(self.ttls.get("citation_metadata", 0))
-        if "cbid.bme.jhu.edu" in url:
+        if host == "cbid.bme.jhu.edu":
             return int(self.ttls.get("competition_page", 0))
         return int(self.ttls.get("source_retrieval", 0))
 
