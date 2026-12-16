@@ -5,6 +5,7 @@ Verified flags (codex-cli 0.177.1 `exec --help`): --skip-git-repo-check, --ephem
 -m/--model, prompt from stdin with `-`. danger-full-access and
 --dangerously-bypass-approvals-and-sandbox are never used.
 """
+
 from __future__ import annotations
 
 import os
@@ -40,8 +41,20 @@ class CodexProvider(Provider):
         os.close(fd)
         self._last_out = Path(out_path)  # per-call; Provider instances are used one call at a time per thread
         sandbox = "workspace-write" if (req.writable and self.sandbox == "workspace-write") else "read-only"
-        argv = [self.binary, "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never",
-                "-s", sandbox, "-C", str(workdir), "-o", out_path]
+        argv = [
+            self.binary,
+            "exec",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--color",
+            "never",
+            "-s",
+            sandbox,
+            "-C",
+            str(workdir),
+            "-o",
+            out_path,
+        ]
         model = req.model or self.model
         if model:
             argv += ["-m", model]
@@ -68,9 +81,12 @@ class CodexProvider(Provider):
             if kind == Outcome.ERROR and proc.returncode == 0 and not last:
                 kind = Outcome.MALFORMED
             # Codex prints the full transcript; report the tail only (no prompt echo).
-            return ProviderResult(self.name, kind, text=last[:2000],
-                                  detail=f"codex rc={proc.returncode} {kind.value}: "
-                                         f"{blob.strip()[-300:]}")
+            return ProviderResult(
+                self.name,
+                kind,
+                text=last[:2000],
+                detail=f"codex rc={proc.returncode} {kind.value}: {blob.strip()[-300:]}",
+            )
         meta = {"sandbox": "read-only" if not req.writable else self.sandbox}
         # best effort: the codex exec transcript ends with "tokens used <n>"; shell steps start with "exec"
         transcript = f"{proc.stdout}\n{proc.stderr}".replace(self.stdin_for(req), "")

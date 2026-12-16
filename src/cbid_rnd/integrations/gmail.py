@@ -5,6 +5,7 @@ OAuth credentials (docs/getting-started.md) and explicitly enable it. Every send
 `external_communication` approval whose payload hash matches the exact message, and is executed at
 most once. Only threads this system created are ever read.
 """
+
 from __future__ import annotations
 
 import base64
@@ -29,7 +30,9 @@ PHI_PATTERNS = {
 }
 # Phrases implying a relationship/credentials we cannot verify -> refuse to draft.
 FABRICATION_PATTERNS = [
-    r"(?i)\bas (we|you) discussed\b", r"(?i)\bgreat (to|meeting) (meet|you)\b", r"(?i)\bour (previous|last) (call|meeting|conversation)\b",
+    r"(?i)\bas (we|you) discussed\b",
+    r"(?i)\bgreat (to|meeting) (meet|you)\b",
+    r"(?i)\bour (previous|last) (call|meeting|conversation)\b",
     r"(?i)\b(my|our) (colleague|mentor|advisor) .{0,40} (suggested|recommended) (I|we) (contact|reach)",
     r"(?i)\bon behalf of (johns hopkins|jhu|cbid)\b",
     # credentials a student sender does not hold
@@ -73,7 +76,9 @@ def categorize_reply(text: str) -> str:
         return "out_of_office"
     if re.search(r"not (interested|able|available)|decline|unfortunately|no bandwidth|too busy", t):
         return "declined"
-    if re.search(r"happy to|glad to|would be (happy|glad)|let'?s (schedule|set up|find)|available (on|next|this)|sure[,!. ]", t):
+    if re.search(
+        r"happy to|glad to|would be (happy|glad)|let'?s (schedule|set up|find)|available (on|next|this)|sure[,!. ]", t
+    ):
         return "interested"
     if "?" in t:
         return "question"
@@ -82,6 +87,7 @@ def categorize_reply(text: str) -> str:
 
 class GmailTransport(Protocol):
     name: str
+
     def create_draft(self, to: str, subject: str, body: str) -> str: ...
     def send_draft(self, draft_id: str) -> tuple[str, str]: ...
     def get_thread(self, thread_id: str) -> list[dict]: ...
@@ -89,6 +95,7 @@ class GmailTransport(Protocol):
 
 class DryRunGmailTransport:
     """Records intent only. Nothing leaves the machine."""
+
     name = "dry_run"
 
     def __init__(self, log_dir: Path | None = None):
@@ -117,6 +124,7 @@ class DryRunGmailTransport:
 
 class MockGmailTransport:
     """In-memory fake of the Gmail API used by tests."""
+
     name = "mock"
 
     def __init__(self):
@@ -155,11 +163,14 @@ class GoogleGmailTransport:  # pragma: no cover - requires real credentials; exe
             from google.oauth2.credentials import Credentials
             from googleapiclient.discovery import build
         except ImportError as e:
-            raise OutreachError("Gmail libraries not installed. Run: .venv/bin/pip install -e '.[gmail]' "
-                                "(see docs/getting-started.md)") from e
+            raise OutreachError(
+                "Gmail libraries not installed. Run: .venv/bin/pip install -e '.[gmail]' (see docs/getting-started.md)"
+            ) from e
         token = credentials_dir / "gmail_token.json"
         if not token.is_file():
-            raise OutreachError(f"No OAuth token at {token}. See docs/getting-started.md#gmail (one-time OAuth consent by the director)")
+            raise OutreachError(
+                f"No OAuth token at {token}. See docs/getting-started.md#gmail (one-time OAuth consent by the director)"
+            )
         creds = Credentials.from_authorized_user_file(str(token), GMAIL_SCOPES)
         self.svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
         self.sender = sender
@@ -196,8 +207,15 @@ def _extract_plain(payload: dict) -> str:  # pragma: no cover
 
 
 class OutreachManager:
-    def __init__(self, db: Database, approvals: ApprovalManager, transport: GmailTransport, max_drafts_per_day: int = 5,
-                 own_address: str | None = None, forbidden_patterns: tuple[str, ...] | list[str] = ()):
+    def __init__(
+        self,
+        db: Database,
+        approvals: ApprovalManager,
+        transport: GmailTransport,
+        max_drafts_per_day: int = 5,
+        own_address: str | None = None,
+        forbidden_patterns: tuple[str, ...] | list[str] = (),
+    ):
         self.db = db
         self.forbidden_patterns = tuple(forbidden_patterns)
         self.approvals = approvals
@@ -206,8 +224,17 @@ class OutreachManager:
         self.own_address = (own_address or "").lower()
 
     # --- contacts ---------------------------------------------------------------------------
-    def add_contact(self, name: str, email: str, source_url: str, *, affiliation: str | None = None,
-                    role: str | None = None, relevance: str | None = None, project_id: int | None = None) -> int:
+    def add_contact(
+        self,
+        name: str,
+        email: str,
+        source_url: str,
+        *,
+        affiliation: str | None = None,
+        role: str | None = None,
+        relevance: str | None = None,
+        project_id: int | None = None,
+    ) -> int:
         if not source_url.startswith("https://"):
             raise OutreachError("source_url must cite the public professional page (https) the contact info came from")
         em = normalize_email(email)
@@ -215,9 +242,11 @@ class OutreachManager:
             row = self.db.one("SELECT id FROM contacts WHERE email_normalized=?", (em,))
             if row:
                 return row["id"]  # dedupe
-            cid = self.db.execute("INSERT INTO contacts(name,email_normalized,affiliation,role,source_url,relevance,project_id,"
-                                  "created_at) VALUES(?,?,?,?,?,?,?,?)",
-                                  (name, em, affiliation, role, source_url, relevance, project_id, now())).lastrowid
+            cid = self.db.execute(
+                "INSERT INTO contacts(name,email_normalized,affiliation,role,source_url,relevance,project_id,"
+                "created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (name, em, affiliation, role, source_url, relevance, project_id, now()),
+            ).lastrowid
             self.db.audit("system", "contact.added", f"contact:{cid}", source=source_url)
         return cid
 
@@ -225,7 +254,9 @@ class OutreachManager:
         self.db.execute("UPDATE contacts SET do_not_contact=1 WHERE id=?", (contact_id,))
 
     # --- drafting ---------------------------------------------------------------------------
-    def propose_message(self, contact_id: int, subject: str, body: str, requested_by: str = "clinical_validation") -> int:
+    def propose_message(
+        self, contact_id: int, subject: str, body: str, requested_by: str = "clinical_validation"
+    ) -> int:
         """Create a local draft + approval request. Nothing is sent or uploaded."""
         c = self.db.one("SELECT * FROM contacts WHERE id=?", (contact_id,))
         if c is None:
@@ -236,8 +267,9 @@ class OutreachManager:
             raise OutreachError(f"message appears to contain patient-identifiable information: {phi}")
         if flags := fabrication_flags(body, self.forbidden_patterns):
             raise OutreachError(f"message implies unverifiable familiarity/affiliation: {flags}")
-        n_today = self.db.scalar("SELECT count(*) FROM communications WHERE direction='outbound' AND created_at>=?",
-                                 (now() - 86400,), 0)
+        n_today = self.db.scalar(
+            "SELECT count(*) FROM communications WHERE direction='outbound' AND created_at>=?", (now() - 86400,), 0
+        )
         if n_today >= self.max_drafts_per_day:
             raise OutreachError(f"daily outreach draft cap reached ({self.max_drafts_per_day}); quality over volume")
         payload = {"to": c["email_normalized"], "subject": subject, "body": body}
@@ -246,18 +278,26 @@ class OutreachManager:
             existing = self.db.one("SELECT id FROM communications WHERE idempotency_key=?", (key,))
             if existing:
                 return existing["id"]
-            aid = self.approvals.request("external_communication", f"Email to {c['name']} <{c['email_normalized']}>: {subject}",
-                                         payload, requested_by=requested_by, idempotency_key=f"approval:{key}")
+            aid = self.approvals.request(
+                "external_communication",
+                f"Email to {c['name']} <{c['email_normalized']}>: {subject}",
+                payload,
+                requested_by=requested_by,
+                idempotency_key=f"approval:{key}",
+            )
             comm_id = self.db.execute(
                 "INSERT INTO communications(channel,direction,contact_id,subject,body,status,approval_id,idempotency_key,"
                 "created_at,updated_at) VALUES('gmail','outbound',?,?,?,'pending_approval',?,?,?,?)",
-                (contact_id, subject, body, aid, key, now(), now())).lastrowid
+                (contact_id, subject, body, aid, key, now(), now()),
+            ).lastrowid
         return comm_id
 
     # --- sending (approval-gated, execute-once) ---------------------------------------------
     def send(self, comm_id: int, actor: str = "system") -> dict[str, Any]:
-        row = self.db.one("SELECT c.*, k.email_normalized FROM communications c JOIN contacts k ON k.id=c.contact_id "
-                          "WHERE c.id=?", (comm_id,))
+        row = self.db.one(
+            "SELECT c.*, k.email_normalized FROM communications c JOIN contacts k ON k.id=c.contact_id WHERE c.id=?",
+            (comm_id,),
+        )
         if row is None:
             raise OutreachError(f"communication {comm_id} not found")
         if row["status"] == "sent":
@@ -279,16 +319,20 @@ class OutreachManager:
         except Exception:
             self.db.execute("UPDATE communications SET status='failed', updated_at=? WHERE id=?", (now(), comm_id))
             raise
-        self.db.execute("UPDATE communications SET status='sent', external_id=?, thread_id=?, updated_at=? WHERE id=?",
-                        (msg_id, thread_id, now(), comm_id))
+        self.db.execute(
+            "UPDATE communications SET status='sent', external_id=?, thread_id=?, updated_at=? WHERE id=?",
+            (msg_id, thread_id, now(), comm_id),
+        )
         return {"status": "sent", "external_id": msg_id, "thread_id": thread_id, "transport": self.transport.name}
 
     # --- replies --------------------------------------------------------------------------------
     def sync_replies(self) -> list[dict]:
         """Read ONLY threads we started. Store new inbound messages, categorize, notify the director."""
         new = []
-        for t in self.db.all("SELECT DISTINCT thread_id, contact_id FROM communications WHERE direction='outbound' "
-                             "AND status='sent' AND thread_id IS NOT NULL"):
+        for t in self.db.all(
+            "SELECT DISTINCT thread_id, contact_id FROM communications WHERE direction='outbound' "
+            "AND status='sent' AND thread_id IS NOT NULL"
+        ):
             for m in self.transport.get_thread(t["thread_id"]):
                 sender = (m.get("from") or "").lower()
                 if sender == "me" or (self.own_address and self.own_address in sender):
@@ -306,15 +350,24 @@ class OutreachManager:
                 cid = self.db.execute(
                     "INSERT INTO communications(channel,direction,contact_id,body,status,external_id,thread_id,"
                     "idempotency_key,category,created_at,updated_at) VALUES('gmail','inbound',?,?,'received',?,?,?,?,?,?)",
-                    (t["contact_id"], stored, m["id"], t["thread_id"], key, category, now(), now())).lastrowid
+                    (t["contact_id"], stored, m["id"], t["thread_id"], key, category, now(), now()),
+                ).lastrowid
                 if category == "unsubscribe":
                     self.mark_do_not_contact(t["contact_id"])
-                    self.db.execute("UPDATE communications SET status='rejected', updated_at=? WHERE contact_id=? "
-                                    "AND direction='outbound' AND status IN ('pending_approval','approved')",
-                                    (now(), t["contact_id"]))
-                self.db.execute("INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
-                                ("clinical_reply", f"Reply ({category}) from contact #{t['contact_id']}"
-                                 + (" [PHI redacted]" if phi else ""), key, now()))
+                    self.db.execute(
+                        "UPDATE communications SET status='rejected', updated_at=? WHERE contact_id=? "
+                        "AND direction='outbound' AND status IN ('pending_approval','approved')",
+                        (now(), t["contact_id"]),
+                    )
+                self.db.execute(
+                    "INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
+                    (
+                        "clinical_reply",
+                        f"Reply ({category}) from contact #{t['contact_id']}" + (" [PHI redacted]" if phi else ""),
+                        key,
+                        now(),
+                    ),
+                )
                 new.append({"communication_id": cid, "category": category, "phi_redacted": bool(phi)})
         return new
 
@@ -327,8 +380,14 @@ class OutreachManager:
         for s in statements:
             if detect_phi(s):
                 raise OutreachError("feedback statement contains PHI")
-            ids.append(self.db.execute("INSERT INTO findings(project_id,statement,evidence_level,quantitative,created_at) "
-                                       "VALUES(?,?,?,?,?)", (project_id, s, "clinician_feedback",
-                                                             dumps({"communication_id": inbound_comm_id}), now())).lastrowid)
-        self.db.execute("UPDATE communications SET extracted_feedback=? WHERE id=?", (dumps(statements), inbound_comm_id))
+            ids.append(
+                self.db.execute(
+                    "INSERT INTO findings(project_id,statement,evidence_level,quantitative,created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (project_id, s, "clinician_feedback", dumps({"communication_id": inbound_comm_id}), now()),
+                ).lastrowid
+            )
+        self.db.execute(
+            "UPDATE communications SET extracted_feedback=? WHERE id=?", (dumps(statements), inbound_comm_id)
+        )
         return ids

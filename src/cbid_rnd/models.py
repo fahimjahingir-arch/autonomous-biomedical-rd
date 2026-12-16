@@ -1,4 +1,5 @@
 """Provider-independent task schema, statuses, and a small JSON-schema validator."""
+
 from __future__ import annotations
 
 import re
@@ -6,13 +7,27 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 TASK_STATUSES = (
-    "pending", "running", "succeeded", "failed", "paused", "awaiting_approval", "cancelled", "blocked",
+    "pending",
+    "running",
+    "succeeded",
+    "failed",
+    "paused",
+    "awaiting_approval",
+    "cancelled",
+    "blocked",
 )
 TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
 ROLES = (
-    "research_director", "clinical_needs", "literature", "patent_competitive", "biomedical_engineering",
-    "computational_experimentation", "clinical_validation", "commercialization", "scientific_critic",
+    "research_director",
+    "clinical_needs",
+    "literature",
+    "patent_competitive",
+    "biomedical_engineering",
+    "computational_experimentation",
+    "clinical_validation",
+    "commercialization",
+    "scientific_critic",
     "competition_strategy",
 )
 PROVIDERS = ("claude", "codex")
@@ -31,7 +46,7 @@ class TaskSpec:
     title: str
     payload: dict[str, Any] = field(default_factory=dict)
     role: str | None = None
-    priority: int = 50                      # 0..100, higher runs first
+    priority: int = 50  # 0..100, higher runs first
     provider_pref: str | None = None
     allow_fallback: bool = True
     idempotency_key: str | None = None
@@ -41,9 +56,9 @@ class TaskSpec:
     depends_on: list[str] = field(default_factory=list)
     parent_id: str | None = None
     project_id: int | None = None
-    requires_approval: str | None = None    # approval action_type, if the task needs a human decision first
+    requires_approval: str | None = None  # approval action_type, if the task needs a human decision first
 
-    def validate(self) -> "TaskSpec":
+    def validate(self) -> TaskSpec:
         if not _KIND_RE.match(self.kind or ""):
             raise ValidationError(f"invalid task kind {self.kind!r}")
         if not self.title or len(self.title) > 300:
@@ -73,7 +88,11 @@ class TaskSpec:
 # minItems, minimum, maximum, additionalProperties=false). Stdlib only.
 # ---------------------------------------------------------------------------
 _TYPES = {
-    "object": dict, "array": list, "string": str, "boolean": bool, "null": type(None),
+    "object": dict,
+    "array": list,
+    "string": str,
+    "boolean": bool,
+    "null": type(None),
 }
 
 

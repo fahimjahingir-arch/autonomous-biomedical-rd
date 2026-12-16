@@ -1,12 +1,13 @@
 """Command-line management interface: `cbid <command>` (or `python -m cbid_rnd <command>`)."""
+
 from __future__ import annotations
 
 import argparse
 import json
 import shutil
 import sys
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Any
 
 from .app import build_context, build_scheduler, install_default_recurring
@@ -20,28 +21,47 @@ def _print(obj: Any) -> None:
 
 def cmd_init(ctx, a):
     install_default_recurring(ctx)
-    _print({"db": str(ctx.settings.db_path), "schema_version": ctx.db.schema_version(), "mode": ctx.settings.mode,
-            "recurring": [r["name"] for r in ctx.db.all("SELECT name FROM recurring_tasks")]})
+    _print(
+        {
+            "db": str(ctx.settings.db_path),
+            "schema_version": ctx.db.schema_version(),
+            "mode": ctx.settings.mode,
+            "recurring": [r["name"] for r in ctx.db.all("SELECT name FROM recurring_tasks")],
+        }
+    )
 
 
 def cmd_status(ctx, a):
-    _print({"paused": ctx.queue.is_paused(), "mode": ctx.settings.mode, "tasks": ctx.queue.counts(),
+    _print(
+        {
+            "paused": ctx.queue.is_paused(),
+            "mode": ctx.settings.mode,
+            "tasks": ctx.queue.counts(),
             "pending_approvals": len(ctx.approvals.pending()),
             "providers": {n: ctx.router.status(n)[0] for n in ("claude", "codex")},
             "projects": ctx.db.scalar("SELECT count(*) FROM projects", (), 0),
             "citations": ctx.db.scalar("SELECT count(*) FROM citations", (), 0),
             "findings": ctx.db.scalar("SELECT count(*) FROM findings", (), 0),
-            "undelivered_notifications": ctx.db.scalar("SELECT count(*) FROM notifications WHERE delivered=0", (), 0)})
+            "undelivered_notifications": ctx.db.scalar("SELECT count(*) FROM notifications WHERE delivered=0", (), 0),
+        }
+    )
 
 
 def cmd_doctor(ctx, a):
-    report = {"python": sys.version.split()[0], "db_integrity": ctx.db.integrity_check() or "ok",
-              "schema_version": ctx.db.schema_version()}
+    report = {
+        "python": sys.version.split()[0],
+        "db_integrity": ctx.db.integrity_check() or "ok",
+        "schema_version": ctx.db.schema_version(),
+    }
     for name, p in ctx.router.providers.items():
         entry = {"binary": shutil.which(p.binary) or "MISSING", "state": ctx.router.status(name)[0]}
         if a.live:
             r = ctx.gateway.probe(name)  # health checks are model invocations too: through the gateway
-            entry["live_check"] = {"outcome": r.outcome.value, "seconds": round(r.duration_s, 1), "detail": r.detail[:200]}
+            entry["live_check"] = {
+                "outcome": r.outcome.value,
+                "seconds": round(r.duration_s, 1),
+                "detail": r.detail[:200],
+            }
             if r.ok:
                 ctx.router.mark(name, "available")
         report[name] = entry
@@ -51,9 +71,18 @@ def cmd_doctor(ctx, a):
 
 
 def cmd_task_add(ctx, a):
-    spec = TaskSpec(kind=a.kind, title=a.title, payload=json.loads(a.payload), role=a.role, priority=a.priority,
-                    provider_pref=a.provider, idempotency_key=a.key, depends_on=a.depends_on or [],
-                    requires_approval=a.requires_approval, project_id=a.project)
+    spec = TaskSpec(
+        kind=a.kind,
+        title=a.title,
+        payload=json.loads(a.payload),
+        role=a.role,
+        priority=a.priority,
+        provider_pref=a.provider,
+        idempotency_key=a.key,
+        depends_on=a.depends_on or [],
+        requires_approval=a.requires_approval,
+        project_id=a.project,
+    )
     _print({"task_id": ctx.queue.enqueue(spec, requested_by="human:cli")})
 
 
@@ -64,13 +93,25 @@ def cmd_task_list(ctx, a):
 
 def cmd_task_show(ctx, a):
     t = ctx.queue.get(a.task_id)
-    _print({**t.__dict__, "executions": [dict(r) for r in ctx.db.all(
-        "SELECT provider, outcome, duration_s, started_at FROM provider_executions WHERE task_id=?", (t.id,))]})
+    _print(
+        {
+            **t.__dict__,
+            "executions": [
+                dict(r)
+                for r in ctx.db.all(
+                    "SELECT provider, outcome, duration_s, started_at FROM provider_executions WHERE task_id=?", (t.id,)
+                )
+            ],
+        }
+    )
 
 
 def cmd_task_set(ctx, a):
-    ctx.queue.set_status(a.task_id, {"pause": "paused", "resume": "pending", "cancel": "cancelled", "retry": "pending"}[a.action],
-                         actor="human:cli")
+    ctx.queue.set_status(
+        a.task_id,
+        {"pause": "paused", "resume": "pending", "cancel": "cancelled", "retry": "pending"}[a.action],
+        actor="human:cli",
+    )
     print(f"{a.task_id}: {a.action} ok")
 
 
@@ -78,6 +119,7 @@ def cmd_run(ctx, a):
     sched = build_scheduler(ctx)
     sched.install_signal_handlers()
     from .scheduler import SchedulerLock
+
     lock = SchedulerLock(ctx.settings.root / "state" / "scheduler.lock")
     if not lock.acquire():
         print("Another scheduler is already running against this database.", file=sys.stderr)
@@ -92,6 +134,7 @@ def cmd_run(ctx, a):
 
 def cmd_plan(ctx, a):
     from .workflows.director import plan_next
+
     _print({"enqueued": plan_next(ctx, a.max_new)})
 
 
@@ -108,7 +151,9 @@ def cmd_resume(ctx, a):
 def cmd_approvals(ctx, a):
     if a.action == "list":
         for x in ctx.approvals.pending():
-            print(f"#{x.id} [{x.action_type}] {x.summary}  (expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(x.expires_at))})")
+            print(
+                f"#{x.id} [{x.action_type}] {x.summary}  (expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(x.expires_at))})"
+            )
             if a.verbose:
                 _print(x.payload)
     elif a.action == "approve":
@@ -121,25 +166,31 @@ def cmd_approvals(ctx, a):
 
 def cmd_report(ctx, a):
     from .workflows.reporting import write_report
+
     r = write_report(ctx, a.kind)
     print((ctx.settings.root / r["path"]).read_text())
 
 
 def cmd_projects(ctx, a):
-    from .workflows.evaluation import rank_portfolio
     from .workflows.assessment import latest_assessment
+    from .workflows.evaluation import rank_portfolio
+
     print("rank [status] legacy-score | opportunity | readiness  title")
     for p in rank_portfolio(ctx.db):
         o, r = latest_assessment(ctx, p["id"], "opportunity"), latest_assessment(ctx, p["id"], "readiness")
-        print(f"{p['rank']:>2}. [{p['status']}] {p['score'] if p['score'] is not None else '  -  '} | "
-              f"opp {o['score'] if o else '-'} | ready {r['score'] if r else '-'}  {p['title']}  ({p['area']})")
+        print(
+            f"{p['rank']:>2}. [{p['status']}] {p['score'] if p['score'] is not None else '  -  '} | "
+            f"opp {o['score'] if o else '-'} | ready {r['score'] if r else '-'}  {p['title']}  ({p['area']})"
+        )
 
 
 def cmd_decisions(ctx, a):
     """Strategic research decisions. --sync applies director-approved proposals. --from-compare converts the latest
     comparative evaluation into decisions (consequential ones become approval requests)."""
     import json as _json
+
     from .workflows import strategy as S
+
     if a.from_compare:
         cmp_ = _json.loads(ctx.db.get_state("campaign:compare") or "null")
         if not cmp_:
@@ -157,8 +208,11 @@ def cmd_decisions(ctx, a):
 
 def cmd_scores(ctx, a):
     """Versioned assessments. --refresh-readiness recomputes readiness-v1 (deterministic, no model calls)."""
-    from .workflows.assessment import update_readiness, score_line
-    rows = ctx.db.all("SELECT id, title, score FROM projects WHERE COALESCE(funnel_stage,'')!='pipeline_demo' ORDER BY id")
+    from .workflows.assessment import score_line, update_readiness
+
+    rows = ctx.db.all(
+        "SELECT id, title, score FROM projects WHERE COALESCE(funnel_stage,'')!='pipeline_demo' ORDER BY id"
+    )
     for r in rows:
         if a.refresh_readiness:
             update_readiness(ctx, r["id"], a.trigger)
@@ -168,16 +222,31 @@ def cmd_scores(ctx, a):
 def cmd_loop(ctx, a):
     """Research loop state: ranked critical assumptions, value-of-information choices, experiments, measured allocation."""
     import json as _json
+
     from .workflows import research_loop as L
-    pids = [a.project] if a.project else [r["project_id"] for r in ctx.db.all(
-        "SELECT DISTINCT project_id FROM assumptions WHERE importance IS NOT NULL ORDER BY project_id")]
+
+    pids = (
+        [a.project]
+        if a.project
+        else [
+            r["project_id"]
+            for r in ctx.db.all(
+                "SELECT DISTINCT project_id FROM assumptions WHERE importance IS NOT NULL ORDER BY project_id"
+            )
+        ]
+    )
     for pid in pids:
         print(f"P{pid} expected research value {L.project_value(ctx, pid)}")
         for x in L.ranked_assumptions(ctx, pid, status=None)[:8]:
-            print(f"  [{x['status']}] imp {x['importance']} unc {x['uncertainty']} {x['architecture'] or 'need'}: {x['statement'][:90]}")
+            print(
+                f"  [{x['status']}] imp {x['importance']} unc {x['uncertainty']} {x['architecture'] or 'need'}: {x['statement'][:90]}"
+            )
         for c in L.candidate_actions(ctx, pid)[:3]:
             print(f"  next: {c['action']} {c['target']} at {c['fidelity']} VOI {c['voi']}")
-        for e in ctx.db.all("SELECT id, fidelity, status, outcome FROM experiments WHERE project_id=? AND preregistration IS NOT NULL", (pid,)):
+        for e in ctx.db.all(
+            "SELECT id, fidelity, status, outcome FROM experiments WHERE project_id=? AND preregistration IS NOT NULL",
+            (pid,),
+        ):
             print(f"  exp {e['id']} [{e['fidelity']}] {e['status']} -> {e['outcome'] or '-'}")
     print("measured allocation (24h):", _json.dumps(L.measured_allocation(ctx, 24)))
     if not pids:
@@ -185,8 +254,10 @@ def cmd_loop(ctx, a):
 
 
 def cmd_sandbox(ctx, a):
-    from .sandbox import isolation_check
     import json as _json
+
+    from .sandbox import isolation_check
+
     res = isolation_check(ctx.settings.root, max_age_s=0)
     print(_json.dumps({k: v for k, v in res.items() if k != "at"}, indent=1))
     return 0 if res["ok"] else 1
@@ -215,14 +286,20 @@ def cmd_recover(ctx, a):
 
 
 def cmd_review(ctx, a):
-    spec = TaskSpec("cross_review", f"Cross-review: {a.subject}", role="scientific_critic", priority=85,
-                    payload={"implementer": a.implementer, "paths": a.paths, "criteria": a.criteria or [],
-                             "subject": a.subject}, timeout_s=a.timeout)
+    spec = TaskSpec(
+        "cross_review",
+        f"Cross-review: {a.subject}",
+        role="scientific_critic",
+        priority=85,
+        payload={"implementer": a.implementer, "paths": a.paths, "criteria": a.criteria or [], "subject": a.subject},
+        timeout_s=a.timeout,
+    )
     _print({"task_id": ctx.queue.enqueue(spec, requested_by="human:cli")})
 
 
 def cmd_competition(ctx, a):
     import hashlib
+
     payload = {"source_file": a.source_file} if a.source_file else {}
     key = None
     if a.source_file:
@@ -233,13 +310,21 @@ def cmd_competition(ctx, a):
             return 2
         # Same content => same task: re-running the command does not queue duplicate ingestions.
         key = "competition:source:" + hashlib.sha256(src.read_bytes()).hexdigest()[:16]
-    spec = TaskSpec("competition_requirements", "Retrieve and verify CBID competition requirements",
-                    role="competition_strategy", priority=90, payload=payload, max_attempts=1, idempotency_key=key)
+    spec = TaskSpec(
+        "competition_requirements",
+        "Retrieve and verify CBID competition requirements",
+        role="competition_strategy",
+        priority=90,
+        payload=payload,
+        max_attempts=1,
+        idempotency_key=key,
+    )
     _print({"task_id": ctx.queue.enqueue(spec, requested_by="human:cli")})
 
 
 def cmd_telegram(ctx, a):
     from .integrations.telegram import HttpTelegramTransport, TelegramBot
+
     token = ctx.settings.secret("TELEGRAM_BOT_TOKEN")
     if not token:
         print("TELEGRAM_BOT_TOKEN not set. See docs/getting-started.md#telegram", file=sys.stderr)
@@ -257,6 +342,7 @@ def cmd_telegram(ctx, a):
 
 def cmd_campaign(ctx, a):
     from .workflows import campaign as cp
+
     if a.action == "run":
         _print(cp.run_campaign(ctx, a.hours, update_every_h=a.update_hours))
     elif a.action == "pilot":  # bounded production pilot; budgets unchanged
@@ -270,37 +356,63 @@ def cmd_campaign(ctx, a):
     elif a.action == "capacity":
         print(cp.capacity_md(cp.capacity_report(ctx, window_h=a.hours or 8)))
     elif a.action == "update":
-        ctx.db.execute("INSERT INTO notifications(event_type,text,created_at) VALUES(?,?,?)",
-                       ("campaign_update", cp.progress_text(ctx), time.time()))
+        ctx.db.execute(
+            "INSERT INTO notifications(event_type,text,created_at) VALUES(?,?,?)",
+            ("campaign_update", cp.progress_text(ctx), time.time()),
+        )
         print(cp.progress_text(ctx))
     else:
-        _print({"campaign": json.loads(ctx.db.get_state("campaign") or "{}"), "metrics": cp.campaign_metrics(ctx),
-                "portfolio": cp.portfolio(ctx)})
+        _print(
+            {
+                "campaign": json.loads(ctx.db.get_state("campaign") or "{}"),
+                "metrics": cp.campaign_metrics(ctx),
+                "portfolio": cp.portfolio(ctx),
+            }
+        )
     return 0
 
 
 def cmd_notifications(ctx, a):
-    for r in ctx.db.all("SELECT id, event_type, text, delivered FROM notifications ORDER BY id DESC LIMIT ?", (a.limit,)):
+    for r in ctx.db.all(
+        "SELECT id, event_type, text, delivered FROM notifications ORDER BY id DESC LIMIT ?", (a.limit,)
+    ):
         print(f"#{r['id']} {'✓' if r['delivered'] else '•'} [{r['event_type']}] {r['text']}")
 
 
 def cmd_audit(ctx, a):
-    for r in ctx.db.all("SELECT ts, actor, action, target, details FROM audit_log ORDER BY id DESC LIMIT ?", (a.limit,)):
-        print(f"{time.strftime('%m-%d %H:%M:%S', time.localtime(r['ts']))} {r['actor']:<22} {r['action']:<26} "
-              f"{r['target'] or ''} {r['details'] or ''}")
+    for r in ctx.db.all(
+        "SELECT ts, actor, action, target, details FROM audit_log ORDER BY id DESC LIMIT ?", (a.limit,)
+    ):
+        print(
+            f"{time.strftime('%m-%d %H:%M:%S', time.localtime(r['ts']))} {r['actor']:<22} {r['action']:<26} "
+            f"{r['target'] or ''} {r['details'] or ''}"
+        )
 
 
 def cmd_metrics(ctx, a):
     from .gateway import budget_utilization, efficiency_metrics
+
     since = time.time() - a.hours * 3600 if a.hours else None
-    _print({"window": f"last {a.hours}h" if a.hours else "all time", **efficiency_metrics(ctx.db, since),
-            "budget_utilization_24h": budget_utilization(ctx.db, ctx.policy)})
+    _print(
+        {
+            "window": f"last {a.hours}h" if a.hours else "all time",
+            **efficiency_metrics(ctx.db, since),
+            "budget_utilization_24h": budget_utilization(ctx.db, ctx.policy),
+        }
+    )
 
 
 def cmd_policy(ctx, a):
-    _print({"status": "valid (validated at startup)", "source": "config/context_policy.toml",
-            "invocations": ctx.policy.get("invocations"), "context": ctx.policy.get("context"),
-            "review": ctx.policy.get("review"), "deterministic": ctx.policy.get("deterministic.kinds")})
+    _print(
+        {
+            "status": "valid (validated at startup)",
+            "source": "config/context_policy.toml",
+            "invocations": ctx.policy.get("invocations"),
+            "context": ctx.policy.get("context"),
+            "review": ctx.policy.get("review"),
+            "deterministic": ctx.policy.get("deterministic.kinds"),
+        }
+    )
 
 
 def cmd_cache(ctx, a):
@@ -314,18 +426,36 @@ def cmd_cache(ctx, a):
 
 
 def cmd_manifest(ctx, a):
-    for r in ctx.db.all("SELECT id, purpose, outcome, est_input_tokens, dropped_items, items FROM context_manifests "
-                        "WHERE task_id=? ORDER BY id", (a.task_id,)):
-        print(f"#{r['id']} {r['purpose']} -> {r['outcome']}  est_input_tokens={r['est_input_tokens']} (estimate) "
-              f"dropped={r['dropped_items']}")
+    for r in ctx.db.all(
+        "SELECT id, purpose, outcome, est_input_tokens, dropped_items, items FROM context_manifests "
+        "WHERE task_id=? ORDER BY id",
+        (a.task_id,),
+    ):
+        print(
+            f"#{r['id']} {r['purpose']} -> {r['outcome']}  est_input_tokens={r['est_input_tokens']} (estimate) "
+            f"dropped={r['dropped_items']}"
+        )
         for it in loads(r["items"], []):
-            print(f"    {'+' if it.get('included', True) else '-'} {it['id']:<28} {it.get('source', ''):<9} "
-                  f"chars={it.get('chars')} est_tokens={it.get('est_tokens')}")
+            print(
+                f"    {'+' if it.get('included', True) else '-'} {it['id']:<28} {it.get('source', ''):<9} "
+                f"chars={it.get('chars')} est_tokens={it.get('est_tokens')}"
+            )
 
 
-RESEARCH_KINDS = {"literature_search", "verify_citations", "extract_evidence", "opportunity_discovery", "score_projects",
-                  "competition_requirements", "funnel_harvest", "funnel_screen", "concept_develop", "funnel_finalize",
-                  "feasibility_analysis", "funnel_advance"}
+RESEARCH_KINDS = {
+    "literature_search",
+    "verify_citations",
+    "extract_evidence",
+    "opportunity_discovery",
+    "score_projects",
+    "competition_requirements",
+    "funnel_harvest",
+    "funnel_screen",
+    "concept_develop",
+    "funnel_finalize",
+    "feasibility_analysis",
+    "funnel_advance",
+}
 OPERATIONS_KINDS = {"director_plan", "daily_report", "weekly_report"}
 
 
@@ -343,20 +473,30 @@ def effort_summary(ctx, since: float = 0.0) -> dict:
     """Wall-clock, model invocations and deliverables, split research / operations / infrastructure.
     Task rows are measured from the queue; manual work_log rows (e.g. development sessions) are added as logged."""
     from .db import loads
-    out = {c: {"tasks": 0, "wall_clock_s": 0.0, "model_invocations": 0, "model_seconds": 0.0}
-           for c in ("research", "operations", "infrastructure")}
-    for t in ctx.db.all("SELECT id, kind, payload, started_at, finished_at FROM tasks WHERE status='succeeded' "
-                        "AND finished_at>=?", (since,)):
+
+    out = {
+        c: {"tasks": 0, "wall_clock_s": 0.0, "model_invocations": 0, "model_seconds": 0.0}
+        for c in ("research", "operations", "infrastructure")
+    }
+    for t in ctx.db.all(
+        "SELECT id, kind, payload, started_at, finished_at FROM tasks WHERE status='succeeded' AND finished_at>=?",
+        (since,),
+    ):
         cat = _task_category(t["kind"], loads(t["payload"], {}) or {})
-        e = ctx.db.one("SELECT count(*) n, COALESCE(sum(finished_at-started_at),0) s FROM provider_executions "
-                       "WHERE task_id=?", (t["id"],))
+        e = ctx.db.one(
+            "SELECT count(*) n, COALESCE(sum(finished_at-started_at),0) s FROM provider_executions WHERE task_id=?",
+            (t["id"],),
+        )
         o = out[cat]
         o["tasks"] += 1
         o["wall_clock_s"] += max(0.0, (t["finished_at"] or 0) - (t["started_at"] or t["finished_at"] or 0))
         o["model_invocations"] += e["n"]
         o["model_seconds"] += e["s"] or 0
-    manual = ctx.db.all("SELECT category, sum(wall_s) s, sum(model_invocations) m, count(*) n FROM work_log "
-                        "WHERE note LIKE 'manual:%' AND created_at>=? GROUP BY category", (since,))
+    manual = ctx.db.all(
+        "SELECT category, sum(wall_s) s, sum(model_invocations) m, count(*) n FROM work_log "
+        "WHERE note LIKE 'manual:%' AND created_at>=? GROUP BY category",
+        (since,),
+    )
     for r in manual:
         out[r["category"]]["manual_logged_s"] = r["s"]
         out[r["category"]]["manual_logged_invocations"] = r["m"]
@@ -366,14 +506,34 @@ def effort_summary(ctx, since: float = 0.0) -> dict:
     q = ctx.db.scalar
     out["research_deliverables"] = {
         "needs_longlisted": q("SELECT count(*) FROM needs WHERE stage!='pool' AND created_at>=?", (since,), 0),
-        "needs_screened": q("SELECT count(*) FROM needs WHERE stage IN ('screened','selected','concept') AND updated_at>=?", (since,), 0),
-        "concepts": q("SELECT count(*) FROM projects WHERE funnel_stage IS NOT NULL AND funnel_stage!='pipeline_demo' "
-                      "AND created_at>=?", (since,), 0),
-        "finalists": q("SELECT count(*) FROM projects WHERE funnel_stage IN ('finalist','advance_recommended') AND updated_at>=?", (since,), 0),
-        "feasibility_analyses": q("SELECT count(*) FROM tasks WHERE kind='feasibility_analysis' AND status='succeeded' AND finished_at>=?", (since,), 0),
-        "independent_research_reviews": q("SELECT count(*) FROM tasks WHERE kind='cross_review' AND status='succeeded' AND "
-                                          "payload LIKE '%reviewed_task%' AND finished_at>=?", (since,), 0),
-        "verified_findings": q("SELECT count(*) FROM findings WHERE evidence_level='verified_source' AND created_at>=?", (since,), 0),
+        "needs_screened": q(
+            "SELECT count(*) FROM needs WHERE stage IN ('screened','selected','concept') AND updated_at>=?", (since,), 0
+        ),
+        "concepts": q(
+            "SELECT count(*) FROM projects WHERE funnel_stage IS NOT NULL AND funnel_stage!='pipeline_demo' "
+            "AND created_at>=?",
+            (since,),
+            0,
+        ),
+        "finalists": q(
+            "SELECT count(*) FROM projects WHERE funnel_stage IN ('finalist','advance_recommended') AND updated_at>=?",
+            (since,),
+            0,
+        ),
+        "feasibility_analyses": q(
+            "SELECT count(*) FROM tasks WHERE kind='feasibility_analysis' AND status='succeeded' AND finished_at>=?",
+            (since,),
+            0,
+        ),
+        "independent_research_reviews": q(
+            "SELECT count(*) FROM tasks WHERE kind='cross_review' AND status='succeeded' AND "
+            "payload LIKE '%reviewed_task%' AND finished_at>=?",
+            (since,),
+            0,
+        ),
+        "verified_findings": q(
+            "SELECT count(*) FROM findings WHERE evidence_level='verified_source' AND created_at>=?", (since,), 0
+        ),
         "pipeline_demo_projects_excluded": q("SELECT count(*) FROM projects WHERE funnel_stage='pipeline_demo'", (), 0),
     }
     return out
@@ -387,27 +547,45 @@ def cmd_effort(ctx, a):
 def cmd_worklog(ctx, a):
     if a.wcmd == "add":
         end = time.time()
-        ctx.db.execute("INSERT INTO work_log(category,activity,started_at,ended_at,wall_s,model_invocations,deliverables,"
-                       "note,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                       (a.category, a.activity, end - a.minutes * 60, end, a.minutes * 60, a.invocations, a.deliverables,
-                        "manual: " + (a.note or ""), end))
+        ctx.db.execute(
+            "INSERT INTO work_log(category,activity,started_at,ended_at,wall_s,model_invocations,deliverables,"
+            "note,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                a.category,
+                a.activity,
+                end - a.minutes * 60,
+                end,
+                a.minutes * 60,
+                a.invocations,
+                a.deliverables,
+                "manual: " + (a.note or ""),
+                end,
+            ),
+        )
     for r in ctx.db.all("SELECT * FROM work_log ORDER BY id DESC LIMIT ?", (a.limit,)):
-        print(f"{r['id']:>4} {r['category']:<14} {r['wall_s'] / 60:>7.1f} min  inv={r['model_invocations']:<3} "
-              f"deliv={r['deliverables']:<4} {r['activity']}  {r['note'] or ''}")
+        print(
+            f"{r['id']:>4} {r['category']:<14} {r['wall_s'] / 60:>7.1f} min  inv={r['model_invocations']:<3} "
+            f"deliv={r['deliverables']:<4} {r['activity']}  {r['note'] or ''}"
+        )
 
 
 def cmd_funnel(ctx, a):
     from .workflows.funnel import funnel_status, write_funnel_report
+
     run = a.run or ctx.db.get_state("funnel_run") or "f1"
     if a.fcmd == "report":
         print(write_funnel_report(ctx, run))
         return
     if a.fcmd == "needs":
-        for r in ctx.db.all("SELECT id, stage, det_score, screen_score, setting, source_type, statement FROM needs "
-                            "WHERE run=? AND stage LIKE ? ORDER BY COALESCE(screen_score,-1) DESC, det_score DESC LIMIT ?",
-                            (run, a.stage or "%", a.limit)):
-            print(f"{r['id']:>5} {r['stage']:<9} det={r['det_score']:<6} scr={r['screen_score'] if r['screen_score'] is not None else '-':<6} "
-                  f"[{(r['setting'] or '')[:22]:<22}] {r['source_type']:<20} {r['statement'][:110]}")
+        for r in ctx.db.all(
+            "SELECT id, stage, det_score, screen_score, setting, source_type, statement FROM needs "
+            "WHERE run=? AND stage LIKE ? ORDER BY COALESCE(screen_score,-1) DESC, det_score DESC LIMIT ?",
+            (run, a.stage or "%", a.limit),
+        ):
+            print(
+                f"{r['id']:>5} {r['stage']:<9} det={r['det_score']:<6} scr={r['screen_score'] if r['screen_score'] is not None else '-':<6} "
+                f"[{(r['setting'] or '')[:22]:<22}] {r['source_type']:<20} {r['statement'][:110]}"
+            )
         return
     _print(funnel_status(ctx, run))
 
@@ -467,10 +645,18 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("kind", choices=["daily", "weekly"])
     rp.set_defaults(fn=cmd_report)
     sub.add_parser("projects").set_defaults(fn=cmd_projects)
-    de = sub.add_parser("decisions", help="strategic research decisions (advance/revise/suspend/terminate/reopen/discovery)")
+    de = sub.add_parser(
+        "decisions", help="strategic research decisions (advance/revise/suspend/terminate/reopen/discovery)"
+    )
     de.add_argument("--sync", action="store_true", help="apply director-approved proposals")
-    de.add_argument("--from-compare", action="store_true", help="record decisions from the latest comparative evaluation")
-    de.add_argument("--recheck-context", action="store_true", help="correct terminations that rested on reviews with incomplete citation context")
+    de.add_argument(
+        "--from-compare", action="store_true", help="record decisions from the latest comparative evaluation"
+    )
+    de.add_argument(
+        "--recheck-context",
+        action="store_true",
+        help="correct terminations that rested on reviews with incomplete citation context",
+    )
     de.set_defaults(fn=cmd_decisions)
     sc = sub.add_parser("scores", help="opportunity and readiness assessments (versioned), with the legacy score")
     sc.add_argument("--refresh-readiness", action="store_true")
@@ -479,7 +665,9 @@ def build_parser() -> argparse.ArgumentParser:
     lo = sub.add_parser("loop", help="iterative research loop: assumptions, VOI, experiments, measured allocation")
     lo.add_argument("--project", type=int)
     lo.set_defaults(fn=cmd_loop)
-    sub.add_parser("sandbox-check", help="verify OS isolation for computational experiments (fails closed)").set_defaults(fn=cmd_sandbox)
+    sub.add_parser(
+        "sandbox-check", help="verify OS isolation for computational experiments (fails closed)"
+    ).set_defaults(fn=cmd_sandbox)
     pv = sub.add_parser("providers")
     pv.add_argument("--reset", choices=["claude", "codex"], help="mark provider available again")
     pv.set_defaults(fn=cmd_providers)
@@ -525,8 +713,12 @@ def build_parser() -> argparse.ArgumentParser:
     wl.add_argument("--note")
     wl.add_argument("--limit", type=int, default=30)
     wl.set_defaults(fn=cmd_worklog)
-    cp = sub.add_parser("campaign", help="bounded research campaign: status | run --hours N | pilot --id X | update | report")
-    cp.add_argument("action", nargs="?", default="status", choices=["status", "run", "update", "report", "capacity", "pilot"])
+    cp = sub.add_parser(
+        "campaign", help="bounded research campaign: status | run --hours N | pilot --id X | update | report"
+    )
+    cp.add_argument(
+        "action", nargs="?", default="status", choices=["status", "run", "update", "report", "capacity", "pilot"]
+    )
     cp.add_argument("--hours", type=float, default=8.0)
     cp.add_argument("--update-hours", type=float, default=2.0)
     cp.add_argument("--id", help="pilot: campaign id (idempotent)")

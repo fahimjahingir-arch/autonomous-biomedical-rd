@@ -1,4 +1,5 @@
 """Provider selection, availability tracking, fallback, budgets and execution records."""
+
 from __future__ import annotations
 
 import logging
@@ -35,7 +36,9 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
-def backoff_delay(attempt: int, base_s: float, max_s: float, jitter: float = 0.1, rng: random.Random | None = None) -> float:
+def backoff_delay(
+    attempt: int, base_s: float, max_s: float, jitter: float = 0.1, rng: random.Random | None = None
+) -> float:
     """Exponential backoff: base * 2^(attempt-1), capped, with +/-jitter fraction."""
     delay = min(max_s, base_s * (2 ** max(0, attempt - 1)))
     r = (rng or random).uniform(-jitter, jitter)
@@ -46,7 +49,7 @@ def backoff_delay(attempt: int, base_s: float, max_s: float, jitter: float = 0.1
 class ExecutionOutcome:
     result: ProviderResult
     provider: str
-    attempts_by_provider: list[tuple[str, str]]   # [(provider, outcome)]
+    attempts_by_provider: list[tuple[str, str]]  # [(provider, outcome)]
 
 
 def build_providers(settings: Settings) -> dict[str, Provider]:
@@ -54,13 +57,21 @@ def build_providers(settings: Settings) -> dict[str, Provider]:
     out: dict[str, Provider] = {}
     c = settings.get("providers.claude", {})
     if c.get("enabled", True):
-        out["claude"] = ClaudeProvider(c.get("binary", "claude"), model=c.get("model", ""),
-                                       strip_api_keys=strip, default_timeout_s=c.get("default_timeout_s", 600))
+        out["claude"] = ClaudeProvider(
+            c.get("binary", "claude"),
+            model=c.get("model", ""),
+            strip_api_keys=strip,
+            default_timeout_s=c.get("default_timeout_s", 600),
+        )
     x = settings.get("providers.codex", {})
     if x.get("enabled", True):
-        out["codex"] = CodexProvider(x.get("binary", "codex"), model=x.get("model", ""), strip_api_keys=strip,
-                                     default_timeout_s=x.get("default_timeout_s", 900),
-                                     sandbox=x.get("sandbox", "read-only"))
+        out["codex"] = CodexProvider(
+            x.get("binary", "codex"),
+            model=x.get("model", ""),
+            strip_api_keys=strip,
+            default_timeout_s=x.get("default_timeout_s", 900),
+            sandbox=x.get("sandbox", "read-only"),
+        )
     return out
 
 
@@ -93,7 +104,11 @@ class ProviderRouter:
         )
         if state != "available":
             log_event(log, "provider marked unavailable", logging.WARNING, provider=name, state=state, reason=reason)
-            self._notify(f"provider_{state}", f"Provider {name} is {state}: {reason}", dedupe=f"{name}:{state}:{int(now() // 3600)}")
+            self._notify(
+                f"provider_{state}",
+                f"Provider {name} is {state}: {reason}",
+                dedupe=f"{name}:{state}:{int(now() // 3600)}",
+            )
 
     def _notify(self, event_type: str, text: str, dedupe: str) -> None:
         self.db.execute(
@@ -107,6 +122,7 @@ class ProviderRouter:
         scheduler. Its provider process group (verified by cmdline) is terminated and the row closed."""
         import os
         import signal
+
         killed = []
         for r in self.db.all("SELECT id, pgid FROM provider_executions WHERE finished_at IS NULL"):
             pg = r["pgid"]
@@ -123,13 +139,19 @@ class ProviderRouter:
                         except ProcessLookupError:
                             break
                     killed.append(pg)
-            self.db.execute("UPDATE provider_executions SET finished_at=?, outcome='interrupted' WHERE id=?",
-                            (now(), r["id"]))
+            self.db.execute(
+                "UPDATE provider_executions SET finished_at=?, outcome='interrupted' WHERE id=?", (now(), r["id"])
+            )
         return killed
 
     # --- selection -----------------------------------------------------------------
-    def candidates(self, role: str | None = None, preferred: str | None = None, allow_fallback: bool = True,
-                   exclude: str | None = None) -> list[str]:
+    def candidates(
+        self,
+        role: str | None = None,
+        preferred: str | None = None,
+        allow_fallback: bool = True,
+        exclude: str | None = None,
+    ) -> list[str]:
         order: list[str] = list(self.settings.get("providers.default_order", ["claude", "codex"]))
         first = preferred or (self.settings.get(f"roles.{role}") if role else None)
         if first in order:
@@ -147,9 +169,18 @@ class ProviderRouter:
             raise BudgetExceeded(f"daily provider time budget reached ({secs:.0f}s)")
 
     # --- execution -----------------------------------------------------------------
-    def execute(self, req: ProviderRequest, *, role: str | None = None, preferred: str | None = None,
-                allow_fallback: bool = True, exclude: str | None = None, task_id: str | None = None,
-                budget_check=None, _gateway_token: object = None) -> ExecutionOutcome:
+    def execute(
+        self,
+        req: ProviderRequest,
+        *,
+        role: str | None = None,
+        preferred: str | None = None,
+        allow_fallback: bool = True,
+        exclude: str | None = None,
+        task_id: str | None = None,
+        budget_check=None,
+        _gateway_token: object = None,
+    ) -> ExecutionOutcome:
         """Run on the best available provider. Falls back on usage-limit/auth/unavailable.
 
         Timeouts / errors / malformed output are returned (not retried here); the queue applies
@@ -162,7 +193,6 @@ class ProviderRouter:
             raise AllProvidersUnavailable(now() + 300, {"*": "no eligible provider configured"})
         tried: list[tuple[str, str]] = []
         reasons: dict[str, str] = {}
-        last: ProviderResult | None = None
         for name in names:
             state, until, reason = self.status(name)
             if state != "available":
@@ -174,17 +204,22 @@ class ProviderRouter:
             started = now()
             result = self._run_one(name, req, task_id, budget_check is None)
             tried.append((name, result.outcome.value))
-            last = result
             if result.outcome == Outcome.USAGE_LIMIT:
-                self.mark(name, "rate_limited", self.settings.get("providers.usage_limit_cooldown_s", 1800), result.detail)
+                self.mark(
+                    name, "rate_limited", self.settings.get("providers.usage_limit_cooldown_s", 1800), result.detail
+                )
                 reasons[name] = "usage limit"
                 continue
             if result.outcome == Outcome.AUTH:
-                self.mark(name, "auth_failed", self.settings.get("providers.auth_failure_cooldown_s", 21600), result.detail)
+                self.mark(
+                    name, "auth_failed", self.settings.get("providers.auth_failure_cooldown_s", 21600), result.detail
+                )
                 reasons[name] = "auth failure"
                 continue
             if result.outcome == Outcome.UNAVAILABLE:
-                self.mark(name, "unavailable", self.settings.get("providers.unavailable_cooldown_s", 300), result.detail)
+                self.mark(
+                    name, "unavailable", self.settings.get("providers.unavailable_cooldown_s", 300), result.detail
+                )
                 reasons[name] = "unavailable"
                 continue
             if result.ok and self.status(name)[0] != "available":
@@ -199,7 +234,9 @@ class ProviderRouter:
         retry_at = min(untils) if untils else now() + 300
         raise AllProvidersUnavailable(retry_at, reasons)
 
-    def _run_one(self, name: str, req: ProviderRequest, task_id: str | None, record_invocation: bool = True) -> ProviderResult:
+    def _run_one(
+        self, name: str, req: ProviderRequest, task_id: str | None, record_invocation: bool = True
+    ) -> ProviderResult:
         provider = self.providers[name]
         started = now()
         exec_id = self.db.execute(
@@ -208,23 +245,43 @@ class ProviderRouter:
             (task_id, name, req.model or provider.model or "default", req.purpose, started, req.prompt_sha256),
         ).lastrowid
         try:
-            result = provider.run(req, _GATEWAY_TOKEN, on_start=lambda pid: self.db.execute(
-                "UPDATE provider_executions SET pgid=? WHERE id=?", (pid, exec_id)))
+            result = provider.run(
+                req,
+                _GATEWAY_TOKEN,
+                on_start=lambda pid: self.db.execute(
+                    "UPDATE provider_executions SET pgid=? WHERE id=?", (pid, exec_id)
+                ),
+            )
         except Exception as e:  # adapter bug or OS error: record, do not crash the scheduler
             result = ProviderResult(name, Outcome.ERROR, detail=f"{type(e).__name__}: {e}")
         self.db.execute(
             "UPDATE provider_executions SET finished_at=?, duration_s=?, exit_code=?, outcome=?, "
             "output_excerpt=?, meta=? WHERE id=?",
-            (now(), result.duration_s, result.exit_code, result.outcome.value,
-             redact((result.text or result.detail)[:1500]), dumps({**result.meta, "detail": redact(result.detail[:500])}),
-             exec_id),
+            (
+                now(),
+                result.duration_s,
+                result.exit_code,
+                result.outcome.value,
+                redact((result.text or result.detail)[:1500]),
+                dumps({**result.meta, "detail": redact(result.detail[:500])}),
+                exec_id,
+            ),
         )
         result.meta = {**(result.meta or {}), "execution_id": exec_id}
         if record_invocation:  # otherwise the gateway reserved it atomically in budget_check
             self.db.record_usage("invocation", 1, name, task_id)
         self.db.record_usage("seconds", result.duration_s, name, task_id)
         if not result.ok:
-            self.db.record_failure(f"provider.{name}", result.outcome.value, redact(result.detail or "(no detail)"), task_id)
-        log_event(log, "provider execution", provider=name, outcome=result.outcome.value,
-                  duration_s=round(result.duration_s, 2), purpose=req.purpose, task_id=task_id)
+            self.db.record_failure(
+                f"provider.{name}", result.outcome.value, redact(result.detail or "(no detail)"), task_id
+            )
+        log_event(
+            log,
+            "provider execution",
+            provider=name,
+            outcome=result.outcome.value,
+            duration_s=round(result.duration_s, 2),
+            purpose=req.purpose,
+            task_id=task_id,
+        )
         return result

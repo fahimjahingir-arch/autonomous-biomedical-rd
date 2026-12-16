@@ -1,4 +1,5 @@
 """Adapters run as real subprocesses against fake CLIs; router logic against scripted providers."""
+
 from __future__ import annotations
 
 import json
@@ -8,8 +9,16 @@ import time
 import pytest
 
 from cbid_rnd.db import now
-from cbid_rnd.providers import (AllProvidersUnavailable, BudgetExceeded, ClaudeProvider, CodexProvider, Outcome,
-                                ProviderRequest, ProviderRouter, backoff_delay, classify_failure)
+from cbid_rnd.providers import (
+    AllProvidersUnavailable,
+    BudgetExceeded,
+    ClaudeProvider,
+    CodexProvider,
+    Outcome,
+    ProviderRequest,
+    backoff_delay,
+    classify_failure,
+)
 from cbid_rnd.providers.router import _GATEWAY_TOKEN
 from conftest import FAKES, ScriptedProvider, make_ctx
 
@@ -17,6 +26,7 @@ from conftest import FAKES, ScriptedProvider, make_ctx
 def rexec(c, req, **kw):
     """Router unit tests act as the gateway (they hold the capability token deliberately)."""
     return c.router.execute(req, _gateway_token=_GATEWAY_TOKEN, **kw)
+
 
 SCHEMA = {"type": "object", "required": ["ok"], "properties": {"ok": {"type": "boolean"}}}
 
@@ -162,8 +172,13 @@ def test_router_no_fallback_when_disallowed(root):
 
 
 def test_router_both_unavailable_gives_retry_time(root):
-    c = make_ctx(root, {"claude": ScriptedProvider("claude", [Outcome.USAGE_LIMIT]),
-                        "codex": ScriptedProvider("codex", [Outcome.AUTH])})
+    c = make_ctx(
+        root,
+        {
+            "claude": ScriptedProvider("claude", [Outcome.USAGE_LIMIT]),
+            "codex": ScriptedProvider("codex", [Outcome.AUTH]),
+        },
+    )
     with pytest.raises(AllProvidersUnavailable) as ei:
         rexec(c, ProviderRequest(prompt="p"))
     assert ei.value.retry_at > now() + 1000
@@ -190,11 +205,15 @@ def test_cooldown_expiry_and_manual_reset(root):
 
 def test_router_budget_hook_blocks_fallback(root):
     calls = []
+
     def check():
         calls.append(1)
         if len(calls) > 1:
             raise BudgetExceeded("exhausted")
-    c = make_ctx(root, {"claude": ScriptedProvider("claude", [Outcome.USAGE_LIMIT]), "codex": ScriptedProvider("codex")})
+
+    c = make_ctx(
+        root, {"claude": ScriptedProvider("claude", [Outcome.USAGE_LIMIT]), "codex": ScriptedProvider("codex")}
+    )
     with pytest.raises(BudgetExceeded):
         rexec(c, ProviderRequest(prompt="p"), budget_check=check)  # fallback to codex is blocked by budget
     assert c.router.providers["codex"].calls == []
@@ -204,6 +223,7 @@ def test_adapter_exception_recorded_not_raised(root):
     class Boom(ScriptedProvider):
         def run(self, req, _token=None, on_start=None):
             raise OSError("disk full")
+
     c = make_ctx(root, {"claude": Boom("claude"), "codex": ScriptedProvider("codex")})
     out = rexec(c, ProviderRequest(prompt="p"), allow_fallback=False)
     assert out.result.outcome == Outcome.ERROR and "disk full" in out.result.detail
@@ -212,4 +232,8 @@ def test_adapter_exception_recorded_not_raised(root):
 def test_claude_reported_input_includes_cache_tokens(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "ok")
     r = claude().run(req(tmp_path), _GATEWAY_TOKEN)
-    assert r.meta["tokens"] == {"input_tokens": 125, "output_tokens": 3, "cached_input_tokens": 100}  # cache reads also reported separately
+    assert r.meta["tokens"] == {
+        "input_tokens": 125,
+        "output_tokens": 3,
+        "cached_input_tokens": 100,
+    }  # cache reads also reported separately

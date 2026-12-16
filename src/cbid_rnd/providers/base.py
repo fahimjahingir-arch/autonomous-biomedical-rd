@@ -1,4 +1,5 @@
 """Common provider interface and error classification."""
+
 from __future__ import annotations
 
 import hashlib
@@ -20,19 +21,35 @@ class Outcome(str, Enum):
     USAGE_LIMIT = "usage_limit"
     AUTH = "auth"
     MALFORMED = "malformed"
-    UNAVAILABLE = "unavailable"   # binary missing / disabled / network outage
+    UNAVAILABLE = "unavailable"  # binary missing / disabled / network outage
     ERROR = "error"
 
 
 # Patterns are matched case-insensitively against stdout+stderr+result text on failure.
 USAGE_LIMIT_PATTERNS = [
-    r"usage limit", r"rate.?limit", r"\b429\b", r"too many requests", r"quota", r"limit reached",
-    r"hit your (usage )?limit", r"try again (in|at|later)", r"overloaded", r"\b529\b",
+    r"usage limit",
+    r"rate.?limit",
+    r"\b429\b",
+    r"too many requests",
+    r"quota",
+    r"limit reached",
+    r"hit your (usage )?limit",
+    r"try again (in|at|later)",
+    r"overloaded",
+    r"\b529\b",
 ]
 AUTH_PATTERNS = [
-    r"not logged in", r"please (run )?/?login", r"\b401\b", r"unauthori[sz]ed", r"invalid api key",
-    r"authentication[_ ](failed|error)", r"oauth token (has )?expired", r"refresh token", r"log ?in again",
-    r"credentials? (expired|invalid|missing)", r"codex login",
+    r"not logged in",
+    r"please (run )?/?login",
+    r"\b401\b",
+    r"unauthori[sz]ed",
+    r"invalid api key",
+    r"authentication[_ ](failed|error)",
+    r"oauth token (has )?expired",
+    r"refresh token",
+    r"log ?in again",
+    r"credentials? (expired|invalid|missing)",
+    r"codex login",
 ]
 
 
@@ -49,12 +66,12 @@ def classify_failure(text: str) -> Outcome:
 class ProviderRequest:
     prompt: str
     purpose: str = "general"
-    system: str | None = None                 # role instructions appended to the provider's system prompt
-    output_schema: dict | None = None         # if set, output must be JSON matching this schema
+    system: str | None = None  # role instructions appended to the provider's system prompt
+    output_schema: dict | None = None  # if set, output must be JSON matching this schema
     timeout_s: float = 600
-    cwd: Path | None = None                   # isolated workspace for the run
+    cwd: Path | None = None  # isolated workspace for the run
     tools: list[str] = field(default_factory=list)  # Claude built-in tools to allow; [] = none
-    writable: bool = False                    # Codex: workspace-write sandbox instead of read-only
+    writable: bool = False  # Codex: workspace-write sandbox instead of read-only
     model: str | None = None
 
     @property
@@ -67,10 +84,10 @@ class ProviderResult:
     provider: str
     outcome: Outcome
     text: str = ""
-    data: Any = None                          # parsed JSON when output_schema given
+    data: Any = None  # parsed JSON when output_schema given
     exit_code: int | None = None
     duration_s: float = 0.0
-    detail: str = ""                          # short diagnostic (never secrets)
+    detail: str = ""  # short diagnostic (never secrets)
     meta: dict = field(default_factory=dict)
 
     @property
@@ -116,7 +133,8 @@ class Provider(ABC):
         return shutil.which(self.binary) is not None
 
     def run(self, req: ProviderRequest, _token: object = None, on_start=None) -> ProviderResult:
-        from .router import GatewayBypassError, _GATEWAY_TOKEN
+        from .router import _GATEWAY_TOKEN, GatewayBypassError
+
         if _token is not _GATEWAY_TOKEN:  # Phase D audit A1: no direct provider execution
             raise GatewayBypassError("providers may only be run by the router on behalf of ModelGateway")
         if not self.is_installed():
@@ -133,8 +151,13 @@ class Provider(ABC):
             on_start=on_start,
         )
         if proc.timed_out:
-            return ProviderResult(self.name, Outcome.TIMEOUT, exit_code=proc.returncode,
-                                  duration_s=proc.duration_s, detail=f"timed out after {req.timeout_s}s")
+            return ProviderResult(
+                self.name,
+                Outcome.TIMEOUT,
+                exit_code=proc.returncode,
+                duration_s=proc.duration_s,
+                detail=f"timed out after {req.timeout_s}s",
+            )
         result = self.interpret(proc, req, workdir)
         result.duration_s = proc.duration_s
         result.exit_code = proc.returncode

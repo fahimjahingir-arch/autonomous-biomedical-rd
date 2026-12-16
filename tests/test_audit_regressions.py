@@ -1,5 +1,6 @@
 """Regression tests for defects confirmed from the Phase D independent Codex audit
 (reports/reviews/review-5a41ff51457a.md (A), review-54f546b4e30e.md (B), review-93a9815719be.md (C))."""
+
 from __future__ import annotations
 
 import os
@@ -24,8 +25,10 @@ from conftest import FAKES, ScriptedProvider, make_ctx
 
 
 def P(**kw):
-    return {"claude": ScriptedProvider("claude", kw.get("claude"), kw.get("cdefault", '{"ok": true}')),
-            "codex": ScriptedProvider("codex", kw.get("codex"), kw.get("xdefault", '{"ok": true}'))}
+    return {
+        "claude": ScriptedProvider("claude", kw.get("claude"), kw.get("cdefault", '{"ok": true}')),
+        "codex": ScriptedProvider("codex", kw.get("codex"), kw.get("xdefault", '{"ok": true}')),
+    }
 
 
 # --- A: gateway / providers ---------------------------------------------------------------------------
@@ -46,8 +49,12 @@ def test_A2_concurrent_token_budget_not_exceeded(root):
         def run(self, req, _token=None, on_start=None):
             time.sleep(0.3)
             return super().run(req, _token)
-    c = make_ctx(root, {"claude": Slow("claude"), "codex": Slow("codex")},
-                 policy={"context": {"max_input_tokens_est_per_day": 1500}, "invocations": {"max_concurrent": 4}})
+
+    c = make_ctx(
+        root,
+        {"claude": Slow("claude"), "codex": Slow("codex")},
+        policy={"context": {"max_input_tokens_est_per_day": 1500}, "invocations": {"max_concurrent": 4}},
+    )
     errors = []
 
     def go(i):
@@ -57,6 +64,7 @@ def test_A2_concurrent_token_budget_not_exceeded(root):
             errors.append(type(e).__name__)
         finally:
             c.db.close()
+
     ts = [threading.Thread(target=go, args=(i,)) for i in range(4)]
     [t.start() for t in ts]
     [t.join() for t in ts]
@@ -73,8 +81,9 @@ def test_A4_timeout_clamped_to_remaining_time_budget(root):
 
 def test_A6_plaintext_usage_limit_with_exit_zero(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "plain_limit")
-    r = ClaudeProvider(str(FAKES / "fake_claude")).run(ProviderRequest(prompt="x", cwd=tmp_path, timeout_s=20),
-                                                       _GATEWAY_TOKEN)
+    r = ClaudeProvider(str(FAKES / "fake_claude")).run(
+        ProviderRequest(prompt="x", cwd=tmp_path, timeout_s=20), _GATEWAY_TOKEN
+    )
     assert r.outcome == Outcome.USAGE_LIMIT
 
 
@@ -87,6 +96,7 @@ def test_A7_success_does_not_clear_cooldown_set_meanwhile(root):
             res = super().run(req, _token)
             router.mark("claude", "rate_limited", 3600, "set by a concurrent call")  # arrives mid-flight
             return res
+
     router.providers["claude"] = Racing("claude")
     router.mark("claude", "rate_limited", 0.001, "old")
     time.sleep(0.01)
@@ -98,8 +108,9 @@ def test_A8_stubborn_descendant_killed(tmp_path, monkeypatch):
     pidfile = tmp_path / "pid"
     monkeypatch.setenv("FAKE_MODE", "timeout_stubborn")
     monkeypatch.setenv("FAKE_PIDFILE", str(pidfile))
-    r = ClaudeProvider(str(FAKES / "fake_claude")).run(ProviderRequest(prompt="x", cwd=tmp_path, timeout_s=2),
-                                                       _GATEWAY_TOKEN)
+    r = ClaudeProvider(str(FAKES / "fake_claude")).run(
+        ProviderRequest(prompt="x", cwd=tmp_path, timeout_s=2), _GATEWAY_TOKEN
+    )
     assert r.outcome == Outcome.TIMEOUT
     time.sleep(0.3)
     with pytest.raises(ProcessLookupError):
@@ -118,8 +129,8 @@ def test_A9_generic_secrets_stripped(monkeypatch):
 def test_A11_cache_respects_routing_constraints(root):
     c = make_ctx(root, P())
     base = dict(purpose="review", instructions="same review", system="s")
-    c.gateway.invoke(InvokeSpec(**base, exclude="claude"))   # answered by codex
-    c.gateway.invoke(InvokeSpec(**base, exclude="codex"))    # must NOT reuse codex's answer
+    c.gateway.invoke(InvokeSpec(**base, exclude="claude"))  # answered by codex
+    c.gateway.invoke(InvokeSpec(**base, exclude="codex"))  # must NOT reuse codex's answer
     assert len(c.router.providers["codex"].calls) == 1 and len(c.router.providers["claude"].calls) == 1
 
 
@@ -141,10 +152,13 @@ def test_A13_cache_namespaces_isolated(root):
 def test_dedupe_never_alters_files_or_evidence(root):
     comp = ContextCompiler(load_policy(root))
     line = "from dataclasses import dataclass, field"
-    items = [ContextItem("file:a.py", f"{line}\nA = 1", source="file", essential=True),
-             ContextItem("file:b.py", f"{line}\nB = 2", source="file", essential=True)]
-    cc = comp.compile(system="s", instructions="review", items=items, schema=None, purpose="p", role=None,
-                      tools=[], writable=False)
+    items = [
+        ContextItem("file:a.py", f"{line}\nA = 1", source="file", essential=True),
+        ContextItem("file:b.py", f"{line}\nB = 2", source="file", essential=True),
+    ]
+    cc = comp.compile(
+        system="s", instructions="review", items=items, schema=None, purpose="p", role=None, tools=[], writable=False
+    )
     assert cc.prompt.count(line) == 2
 
 
@@ -156,6 +170,7 @@ def test_B2_long_task_not_stolen_after_lease_window(root, monkeypatch):
         runs.append(task.id)
         time.sleep(2.5)
         return {}
+
     monkeypatch.setitem(HANDLERS, "slow", slow)
     c = make_ctx(root, P(), extra={"scheduler": {"lease_s": 1, "concurrency": 2}})
     c.queue.enqueue(TaskSpec("slow", "long"))
@@ -192,17 +207,24 @@ def test_B5_B6_expired_or_consumed_approval_blocks_execution(root):
 def test_B7_execute_once_refuses_inside_transaction(ctx):
     aid = ctx.approvals.request("destructive_operation", "rm", {"a": 1}, requested_by="t")
     ctx.approvals.approve(aid, "h")
-    with pytest.raises(ApprovalError, match="transaction"):
-        with ctx.db.tx():
-            ctx.approvals.execute_once(aid, {"a": 1}, lambda: None)
+    with pytest.raises(ApprovalError, match="transaction"), ctx.db.tx():
+        ctx.approvals.execute_once(aid, {"a": 1}, lambda: None)
 
 
 def test_B10_review_not_lost_at_max_depth(root):
     from test_workflows import SCORES
-    pol = {"review": {"moderate": ["extract_evidence", "opportunity_discovery", "concept_develop"], "high_impact": ["score_projects", "feasibility_analysis", "competition_requirements"]}}
+
+    pol = {
+        "review": {
+            "moderate": ["extract_evidence", "opportunity_discovery", "concept_develop"],
+            "high_impact": ["score_projects", "feasibility_analysis", "competition_requirements"],
+        }
+    }
     pol["delegation"] = {"max_depth": 1}
     c = make_ctx(root, P(codex=[SCORES]), policy=pol)
-    c.db.execute("INSERT INTO projects(slug,title,status,dossier,created_at,updated_at) VALUES('p','P','candidate','{}',0,0)")
+    c.db.execute(
+        "INSERT INTO projects(slug,title,status,dossier,created_at,updated_at) VALUES('p','P','candidate','{}',0,0)"
+    )
     root_t = c.queue.enqueue(TaskSpec("echo", "root"))
     sid = c.queue.enqueue(TaskSpec("score_projects", "score", parent_id=root_t, provider_pref="codex", priority=99))
     summary = build_scheduler(c).run(max_tasks=1)
@@ -235,7 +257,10 @@ def test_C3_duplicate_updates_in_one_batch_handled_once(root):
     c.queue.enqueue(TaskSpec("echo", "x", requires_approval="external_commitment"))
     aid = c.approvals.pending()[0].id
     t = MockTelegramTransport()
-    u = {"update_id": 5, "message": {"from": {"id": 42}, "chat": {"id": 42, "type": "private"}, "text": f"/approve {aid}"}}
+    u = {
+        "update_id": 5,
+        "message": {"from": {"id": 42}, "chat": {"id": 42, "type": "private"}, "text": f"/approve {aid}"},
+    }
     t.updates = [u, dict(u)]
     TelegramBot(c, t).poll_once()
     assert len(t.sent) == 1
@@ -245,10 +270,21 @@ def test_C4_C5_group_chats_refused_and_raw_text_not_audited(root):
     c = make_ctx(root, P(), extra={"telegram": {"allowed_user_ids": [42]}})
     t = MockTelegramTransport()
     bot = TelegramBot(c, t)
-    assert bot.handle_update({"update_id": 1, "message": {"from": {"id": 42}, "chat": {"id": -100, "type": "group"},
-                                                          "text": "/approvals"}}) is None
-    bot.handle_update({"update_id": 2, "message": {"from": {"id": 7}, "chat": {"id": 7, "type": "private"},
-                                                   "text": "my password is hunter2"}})
+    assert (
+        bot.handle_update(
+            {
+                "update_id": 1,
+                "message": {"from": {"id": 42}, "chat": {"id": -100, "type": "group"}, "text": "/approvals"},
+            }
+        )
+        is None
+    )
+    bot.handle_update(
+        {
+            "update_id": 2,
+            "message": {"from": {"id": 7}, "chat": {"id": 7, "type": "private"}, "text": "my password is hunter2"},
+        }
+    )
     assert t.sent == []
     assert "hunter2" not in "".join(str(r["details"]) for r in c.db.all("SELECT details FROM audit_log"))
 
@@ -271,7 +307,9 @@ def test_orphaned_provider_process_killed_on_restart(root, monkeypatch):
     lock-holding scheduler terminates it (found in the Phase G interruption drill)."""
     import subprocess
     import sys
+
     from conftest import ROOT
+
     monkeypatch.setenv("FAKE_MODE", "timeout")
     monkeypatch.setenv("FAKE_PIDFILE", str(root / "gc.pid"))
     script = (
@@ -284,12 +322,19 @@ def test_orphaned_provider_process_killed_on_restart(root, monkeypatch):
         "from cbid_rnd.gateway import InvokeSpec\n"
         "threading.Timer(3, lambda: os._exit(9)).start()\n"
         "c.gateway.invoke(InvokeSpec(purpose='p', instructions='x', system='s', timeout_s=600))\n"
-        % (str(ROOT / "tests"), str(root)))
+        % (str(ROOT / "tests"), str(root))
+    )
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert out.returncode == 9, out.stderr
-    c = make_ctx(root, {"claude": ClaudeProvider(str(FAKES / "fake_claude")),
-                        "codex": __import__("cbid_rnd.providers", fromlist=["CodexProvider"]).CodexProvider(
-                            str(FAKES / "fake_codex"))})
+    c = make_ctx(
+        root,
+        {
+            "claude": ClaudeProvider(str(FAKES / "fake_claude")),
+            "codex": __import__("cbid_rnd.providers", fromlist=["CodexProvider"]).CodexProvider(
+                str(FAKES / "fake_codex")
+            ),
+        },
+    )
     pg = c.db.scalar("SELECT pgid FROM provider_executions WHERE finished_at IS NULL")
     assert pg and os.path.exists(f"/proc/{pg}")  # orphan alive after parent death
     build_scheduler(c).run(max_tasks=1, holds_lock=True)

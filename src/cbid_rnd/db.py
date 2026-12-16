@@ -1,13 +1,15 @@
 """SQLite persistence: thread-local connections, migrations, integrity checks, backups."""
+
 from __future__ import annotations
 
 import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
@@ -93,9 +95,7 @@ class Database:
     # --- migrations -------------------------------------------------------
     def migrate(self) -> list[str]:
         c = self.conn
-        c.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at REAL NOT NULL)"
-        )
+        c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at REAL NOT NULL)")
         applied = {r[0] for r in c.execute("SELECT version FROM schema_migrations")}
         newly: list[str] = []
         for f in sorted(MIGRATIONS_DIR.glob("*.sql")):
@@ -128,9 +128,7 @@ class Database:
         # Application invariants
         for r in self.all("SELECT id FROM tasks WHERE status='running' AND lease_expires IS NULL"):
             problems.append(f"task {r['id']} running without lease")
-        for r in self.all(
-            "SELECT id FROM approvals WHERE status='executed' AND executed_at IS NULL"
-        ):
+        for r in self.all("SELECT id FROM approvals WHERE status='executed' AND executed_at IS NULL"):
             problems.append(f"approval {r['id']} executed without timestamp")
         return problems
 

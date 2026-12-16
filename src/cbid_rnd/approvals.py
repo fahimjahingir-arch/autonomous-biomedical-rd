@@ -1,9 +1,11 @@
 """Centralized human-approval mechanism with expiry, audit trail and execute-once semantics."""
+
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from .db import Database, dumps, loads, now
 
@@ -40,9 +42,17 @@ class Approval:
     idempotency_key: str | None
 
     @classmethod
-    def from_row(cls, r) -> "Approval":
-        return cls(r["id"], r["action_type"], r["summary"], loads(r["payload"], {}), r["status"],
-                   r["expires_at"], r["decided_by"], r["idempotency_key"])
+    def from_row(cls, r) -> Approval:
+        return cls(
+            r["id"],
+            r["action_type"],
+            r["summary"],
+            loads(r["payload"], {}),
+            r["status"],
+            r["expires_at"],
+            r["decided_by"],
+            r["idempotency_key"],
+        )
 
 
 def payload_hash(payload: dict) -> str:
@@ -61,8 +71,16 @@ class ApprovalManager:
         self.db = db
         self.default_ttl_s = default_ttl_hours * 3600
 
-    def request(self, action_type: str, summary: str, payload: dict, *, requested_by: str,
-                idempotency_key: str | None = None, ttl_s: float | None = None) -> int:
+    def request(
+        self,
+        action_type: str,
+        summary: str,
+        payload: dict,
+        *,
+        requested_by: str,
+        idempotency_key: str | None = None,
+        ttl_s: float | None = None,
+    ) -> int:
         if not summary:
             raise ApprovalError("summary required")
         with self.db.tx():
@@ -73,10 +91,21 @@ class ApprovalManager:
             aid = self.db.execute(
                 "INSERT INTO approvals(action_type,summary,payload,payload_sha256,status,requested_by,expires_at,"
                 "idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (action_type, summary, dumps(payload), payload_hash(payload), "pending", requested_by,
-                 now() + (ttl_s or self.default_ttl_s), idempotency_key, now()),
+                (
+                    action_type,
+                    summary,
+                    dumps(payload),
+                    payload_hash(payload),
+                    "pending",
+                    requested_by,
+                    now() + (ttl_s or self.default_ttl_s),
+                    idempotency_key,
+                    now(),
+                ),
             ).lastrowid
-            self.db.audit(requested_by, "approval.requested", f"approval:{aid}", action_type=action_type, summary=summary)
+            self.db.audit(
+                requested_by, "approval.requested", f"approval:{aid}", action_type=action_type, summary=summary
+            )
             self.db.execute(
                 "INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
                 ("approval_request", f"Approval #{aid} needed [{action_type}]: {summary}", f"approval:{aid}", now()),
@@ -110,13 +139,21 @@ class ApprovalManager:
             self.db.audit(actor, f"approval.{status}", f"approval:{approval_id}", note=note)
             # Release or cancel tasks gated on this approval.
             if status == "approved":
-                self.db.execute("UPDATE tasks SET status='pending', updated_at=? WHERE approval_id=? AND status='awaiting_approval'",
-                                (now(), approval_id))
+                self.db.execute(
+                    "UPDATE tasks SET status='pending', updated_at=? WHERE approval_id=? AND status='awaiting_approval'",
+                    (now(), approval_id),
+                )
             else:
-                self.db.execute("UPDATE tasks SET status='cancelled', error=?, updated_at=? WHERE approval_id=? "
-                                "AND status='awaiting_approval'", (f"approval {status}: {note or ''}", now(), approval_id))
-                self.db.execute("UPDATE communications SET status='rejected', updated_at=? WHERE approval_id=? "
-                                "AND status='pending_approval'", (now(), approval_id))
+                self.db.execute(
+                    "UPDATE tasks SET status='cancelled', error=?, updated_at=? WHERE approval_id=? "
+                    "AND status='awaiting_approval'",
+                    (f"approval {status}: {note or ''}", now(), approval_id),
+                )
+                self.db.execute(
+                    "UPDATE communications SET status='rejected', updated_at=? WHERE approval_id=? "
+                    "AND status='pending_approval'",
+                    (now(), approval_id),
+                )
         return self.get(approval_id)
 
     def approve(self, approval_id: int, actor: str, note: str | None = None) -> Approval:
@@ -127,11 +164,16 @@ class ApprovalManager:
 
     def expire_old(self) -> int:
         with self.db.tx():
-            rows = self.db.all("SELECT id FROM approvals WHERE status IN ('pending','approved') AND expires_at < ?", (now(),))
+            rows = self.db.all(
+                "SELECT id FROM approvals WHERE status IN ('pending','approved') AND expires_at < ?", (now(),)
+            )
             for r in rows:
                 self.db.execute("UPDATE approvals SET status='expired' WHERE id=?", (r["id"],))
-                self.db.execute("UPDATE tasks SET status='cancelled', error='approval expired', updated_at=? "
-                                "WHERE approval_id=? AND status IN ('awaiting_approval','pending')", (now(), r["id"]))
+                self.db.execute(
+                    "UPDATE tasks SET status='cancelled', error='approval expired', updated_at=? "
+                    "WHERE approval_id=? AND status IN ('awaiting_approval','pending')",
+                    (now(), r["id"]),
+                )
                 self.db.audit("system", "approval.expired", f"approval:{r['id']}")
         return len(rows)
 
@@ -166,8 +208,9 @@ class ApprovalManager:
         except Exception as e:
             # Unknown whether the side effect happened -> do NOT re-arm automatically.
             with self.db.tx():
-                self.db.execute("UPDATE approvals SET status='failed', decision_note=? WHERE id=?",
-                                (str(e)[:500], approval_id))
+                self.db.execute(
+                    "UPDATE approvals SET status='failed', decision_note=? WHERE id=?", (str(e)[:500], approval_id)
+                )
                 self.db.audit(actor, "approval.execution_failed", f"approval:{approval_id}", error=str(e)[:500])
             raise
         with self.db.tx():

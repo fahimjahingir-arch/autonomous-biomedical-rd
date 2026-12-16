@@ -1,4 +1,5 @@
 """Runtime enforcement of the context and execution policy (each section maps to a listed acceptance test)."""
+
 from __future__ import annotations
 
 import json
@@ -7,7 +8,6 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
@@ -17,12 +17,10 @@ from cbid_rnd.gateway import ContextCompiler, ContextItem, ContextTooLarge, Invo
 from cbid_rnd.models import TaskSpec
 from cbid_rnd.policy import PolicyError, load_policy
 from cbid_rnd.providers import GatewayBypassError, Outcome, ProviderRequest
-from cbid_rnd.scheduler import PermanentTaskError
-from cbid_rnd.task_queue import QueueError
 from cbid_rnd.workflows import HANDLERS
 from cbid_rnd.workflows.common import call_model
 from conftest import ROOT, ScriptedProvider, make_ctx
-from test_workflows import FakeWeb, SCORES, _opportunity
+from test_workflows import SCORES, FakeWeb
 
 PKG = ROOT / "src" / "cbid_rnd"
 
@@ -40,15 +38,18 @@ def run(c, n=10):
 
 
 # --- machine-readable policy validated at startup ------------------------------------------------
-@pytest.mark.parametrize("override, msg", [
-    ({"invocations": {"max_per_day": -1}}, "outside"),
-    ({"invocations": {"bogus": 1}}, "unknown key"),
-    ({"context": {"on_excess": "ignore"}}, "restructure|reject"),
-    ({"review": {"routine": ["feasibility_analysis"]}}, "more than one review tier"),
-    ({"deterministic": {"kinds": ["score_projects"]}}, "deterministic kinds"),
-    ({"retries": {"max_attempts": "3"}}, "must be int"),
-    ({"surprise": {}}, "unknown section"),
-])
+@pytest.mark.parametrize(
+    "override, msg",
+    [
+        ({"invocations": {"max_per_day": -1}}, "outside"),
+        ({"invocations": {"bogus": 1}}, "unknown key"),
+        ({"context": {"on_excess": "ignore"}}, "restructure|reject"),
+        ({"review": {"routine": ["feasibility_analysis"]}}, "more than one review tier"),
+        ({"deterministic": {"kinds": ["score_projects"]}}, "deterministic kinds"),
+        ({"retries": {"max_attempts": "3"}}, "must be int"),
+        ({"surprise": {}}, "unknown section"),
+    ],
+)
 def test_invalid_policy_rejected_at_startup(root, override, msg):
     with pytest.raises(PolicyError, match=msg):
         load_policy(root, override)
@@ -67,7 +68,9 @@ def test_duplicate_tasks_single_invocation(root):
     c = make_ctx(root, providers())
     a = c.queue.enqueue(TaskSpec("llm", "q", payload={"prompt": "same question"}, idempotency_key="dup"))
     b = c.queue.enqueue(TaskSpec("llm", "q", payload={"prompt": "same question"}, idempotency_key="dup"))
-    other = c.queue.enqueue(TaskSpec("llm", "q again", payload={"prompt": "same question"}))  # different task, same content
+    other = c.queue.enqueue(
+        TaskSpec("llm", "q again", payload={"prompt": "same question"})
+    )  # different task, same content
     run(c)
     assert a == b and n_calls(c) == 1
     assert c.queue.get(other).status == "succeeded" and c.queue.get(other).result["text"] == '{"ok": true}'
@@ -80,6 +83,7 @@ def test_concurrent_identical_requests_deduplicated(root):
         def run(self, req, _token=None, on_start=None):
             time.sleep(0.4)
             return super().run(req, _token)
+
     c = make_ctx(root, {"claude": Slow("claude"), "codex": Slow("codex")})
     spec = InvokeSpec(purpose="p", instructions="identical", system="s")
     results = []
@@ -95,11 +99,21 @@ def test_concurrent_identical_requests_deduplicated(root):
 def test_source_and_research_caching(root):
     web = FakeWeb()
     from cbid_rnd.workflows.sources import HttpClient
+
     c = make_ctx(root, providers(), extras={})
     pol = c.policy
-    c.extras["http"] = HttpClient("ua", 0, 5, fetcher=web, db=c.db, cache=c.cache,
-                                  ttls={"source_retrieval": pol.get("cache.source_retrieval_ttl_s"),
-                                        "citation_metadata": pol.get("cache.citation_metadata_ttl_s")})
+    c.extras["http"] = HttpClient(
+        "ua",
+        0,
+        5,
+        fetcher=web,
+        db=c.db,
+        cache=c.cache,
+        ttls={
+            "source_retrieval": pol.get("cache.source_retrieval_ttl_s"),
+            "citation_metadata": pol.get("cache.citation_metadata_ttl_s"),
+        },
+    )
     c.queue.enqueue(TaskSpec("literature_search", "a", payload={"query": "sepsis"}))
     run(c)
     first = len(web.urls)
@@ -116,8 +130,13 @@ def test_source_and_research_caching(root):
 def test_repeated_research_query_limit(root):
     web = FakeWeb()
     from cbid_rnd.workflows.sources import HttpClient
-    c = make_ctx(root, providers(), extras={"http": HttpClient("ua", 0, 5, fetcher=web)},
-                 policy={"research": {"max_repeat_query_per_week": 1}, "cache": {"source_retrieval_ttl_s": 0}})
+
+    c = make_ctx(
+        root,
+        providers(),
+        extras={"http": HttpClient("ua", 0, 5, fetcher=web)},
+        policy={"research": {"max_repeat_query_per_week": 1}, "cache": {"source_retrieval_ttl_s": 0}},
+    )
     c.queue.enqueue(TaskSpec("literature_search", "a", payload={"query": "sepsis"}))
     run(c)
     first = len(web.urls)
@@ -131,8 +150,16 @@ def test_code_analysis_cache_invalidated_by_edit(root):
     review = {"verdict": "accept", "findings": []}
     c = make_ctx(root, providers(codex=[review, review]))
     (root / "m.py").write_text("x = 1\n")
-    spec = lambda k: TaskSpec("cross_review", "rev", payload={"implementer": "claude", "paths": ["m.py"],  # noqa: E731
-                                                              "criteria": ["c"]}, idempotency_key=k)
+    spec = lambda k: TaskSpec(
+        "cross_review",
+        "rev",
+        payload={
+            "implementer": "claude",
+            "paths": ["m.py"],
+            "criteria": ["c"],
+        },
+        idempotency_key=k,
+    )
     c.queue.enqueue(spec("r1"))
     run(c)
     c.queue.enqueue(spec("r2"))  # unchanged file -> cache
@@ -168,6 +195,7 @@ def test_deterministic_tasks_never_call_providers(root):
 def test_deterministic_kind_cannot_invoke_model(root, monkeypatch):
     def sneaky(ctx, task):
         return call_model(ctx, task, "please think").result.text
+
     monkeypatch.setitem(HANDLERS, "daily_report", sneaky)
     c = make_ctx(root, providers())
     tid = c.queue.enqueue(TaskSpec("daily_report", "sneaky"))
@@ -207,8 +235,9 @@ def test_context_restructured_by_dropping_low_priority(root):
 
 def test_essential_context_overflow_fails_without_invocation(root):
     c = make_ctx(root, providers(), policy={"context": {"max_input_tokens_est": 1000}})
-    tid = c.queue.enqueue(TaskSpec("competition_requirements", "comp",
-                                   payload={"source_file": "page.html"}, max_attempts=3))
+    tid = c.queue.enqueue(
+        TaskSpec("competition_requirements", "comp", payload={"source_file": "page.html"}, max_attempts=3)
+    )
     (root / "page.html").write_text("<p>" + "rule " * 3000 + "</p>")
     run(c, 1)
     t = c.queue.get(tid)
@@ -220,12 +249,27 @@ def test_reject_mode_and_dedup_of_instructions(root):
     pol = load_policy(root, {"context": {"on_excess": "reject", "max_input_tokens_est": 500}})
     comp = ContextCompiler(pol)
     with pytest.raises(ContextTooLarge):
-        comp.compile(system="s", instructions="i", items=[ContextItem("a", "z" * 5000)], schema=None, purpose="p",
-                     role=None, tools=[], writable=False)
+        comp.compile(
+            system="s",
+            instructions="i",
+            items=[ContextItem("a", "z" * 5000)],
+            schema=None,
+            purpose="p",
+            role=None,
+            tools=[],
+            writable=False,
+        )
     rule = "Never fabricate citations, numbers or clinical feedback."
-    cc = ContextCompiler(load_policy(root)).compile(system=rule, instructions=rule + "\nDo the task.",
-                                                    items=[ContextItem("m", rule)], schema=None, purpose="p",
-                                                    role=None, tools=[], writable=False)
+    cc = ContextCompiler(load_policy(root)).compile(
+        system=rule,
+        instructions=rule + "\nDo the task.",
+        items=[ContextItem("m", rule)],
+        schema=None,
+        purpose="p",
+        role=None,
+        tools=[],
+        writable=False,
+    )
     assert (cc.system + cc.prompt).count(rule) == 1
 
 
@@ -234,6 +278,7 @@ def test_self_delegating_handler_is_bounded(root, monkeypatch):
     def recurse(ctx, task):
         ctx.queue.enqueue(TaskSpec("recurse", "again", parent_id=task.id))
         return {}
+
     monkeypatch.setitem(HANDLERS, "recurse", recurse)
     c = make_ctx(root, providers(), policy={"delegation": {"max_depth": 3}})
     c.queue.enqueue(TaskSpec("recurse", "root"))
@@ -245,8 +290,11 @@ def test_self_delegating_handler_is_bounded(root, monkeypatch):
 
 # --- 7. provider failures do not produce uncontrolled retries ------------------------------------------------
 def test_failing_provider_retries_bounded(root):
-    c = make_ctx(root, providers(claude=[Outcome.TIMEOUT] * 20, codex=[Outcome.TIMEOUT] * 20),
-                 policy={"retries": {"max_attempts": 3}, "invocations": {"max_per_task": 10}})
+    c = make_ctx(
+        root,
+        providers(claude=[Outcome.TIMEOUT] * 20, codex=[Outcome.TIMEOUT] * 20),
+        policy={"retries": {"max_attempts": 3}, "invocations": {"max_per_task": 10}},
+    )
     tid = c.queue.enqueue(TaskSpec("llm", "doomed", payload={"prompt": "x"}))
     for _ in range(5):
         c.db.execute("UPDATE tasks SET not_before=0 WHERE id=?", (tid,))
@@ -255,10 +303,20 @@ def test_failing_provider_retries_bounded(root):
 
 
 def test_per_task_invocation_cap(root):
-    c = make_ctx(root, providers(claude=["bad"] * 20), policy={"invocations": {"max_per_task": 3},
-                                                              "retries": {"max_attempts": 10}})
-    tid = c.queue.enqueue(TaskSpec("llm", "malformed forever", provider_pref="claude", allow_fallback=False,
-                                   payload={"prompt": "x", "schema": {"type": "object", "required": ["a"]}}))
+    c = make_ctx(
+        root,
+        providers(claude=["bad"] * 20),
+        policy={"invocations": {"max_per_task": 3}, "retries": {"max_attempts": 10}},
+    )
+    tid = c.queue.enqueue(
+        TaskSpec(
+            "llm",
+            "malformed forever",
+            provider_pref="claude",
+            allow_fallback=False,
+            payload={"prompt": "x", "schema": {"type": "object", "required": ["a"]}},
+        )
+    )
     for _ in range(6):
         c.db.execute("UPDATE tasks SET not_before=0 WHERE id=?", (tid,))
         run(c, 3)
@@ -267,8 +325,11 @@ def test_per_task_invocation_cap(root):
 
 
 def test_rate_limited_provider_not_hammered(root):
-    c = make_ctx(root, providers(cdefault=Outcome.USAGE_LIMIT, xdefault=Outcome.USAGE_LIMIT),
-                 extra={"scheduler": {"concurrency": 1}})
+    c = make_ctx(
+        root,
+        providers(cdefault=Outcome.USAGE_LIMIT, xdefault=Outcome.USAGE_LIMIT),
+        extra={"scheduler": {"concurrency": 1}},
+    )
     for i in range(5):
         c.queue.enqueue(TaskSpec("llm", f"t{i}", payload={"prompt": f"q{i}"}))
     run(c, 5)
@@ -277,12 +338,25 @@ def test_rate_limited_provider_not_hammered(root):
 
 # --- 8. high-impact tasks receive required independent review -------------------------------------------------
 def test_high_impact_task_gets_independent_review(root):
-    review = {"verdict": "accept_with_changes", "findings": [{"severity": "minor", "location": "rationale",
-                                                             "issue": "thin", "evidence": "one line"}]}
+    review = {
+        "verdict": "accept_with_changes",
+        "findings": [{"severity": "minor", "location": "rationale", "issue": "thin", "evidence": "one line"}],
+    }
     # review mechanism under test; tier membership pinned (default policy reviews only funnel finalists)
-    c = make_ctx(root, providers(codex=[SCORES], claude=[review]), policy={"review": {"moderate": ["extract_evidence", "opportunity_discovery", "concept_develop"], "high_impact": ["score_projects", "feasibility_analysis", "competition_requirements"]}})
-    c.db.execute("INSERT INTO projects(slug,title,status,dossier,created_at,updated_at) VALUES('p','P','candidate',"
-                 "'{\"proposed_by\": \"claude\"}',0,0)")
+    c = make_ctx(
+        root,
+        providers(codex=[SCORES], claude=[review]),
+        policy={
+            "review": {
+                "moderate": ["extract_evidence", "opportunity_discovery", "concept_develop"],
+                "high_impact": ["score_projects", "feasibility_analysis", "competition_requirements"],
+            }
+        },
+    )
+    c.db.execute(
+        "INSERT INTO projects(slug,title,status,dossier,created_at,updated_at) VALUES('p','P','candidate',"
+        '\'{"proposed_by": "claude"}\',0,0)'
+    )
     sid = c.queue.enqueue(TaskSpec("score_projects", "score"))
     run(c, 5)
     rv = c.db.one("SELECT * FROM tasks WHERE kind='cross_review'")
@@ -301,10 +375,17 @@ def test_routine_tasks_not_duplicated_across_providers(root):
 
 
 def test_review_frequency_limit(root):
-    pol = {"review": {"moderate": ["extract_evidence", "opportunity_discovery", "concept_develop"], "high_impact": ["score_projects", "feasibility_analysis", "competition_requirements"]}}
+    pol = {
+        "review": {
+            "moderate": ["extract_evidence", "opportunity_discovery", "concept_develop"],
+            "high_impact": ["score_projects", "feasibility_analysis", "competition_requirements"],
+        }
+    }
     pol["review"]["max_reviews_per_day"] = 0
     c = make_ctx(root, providers(codex=[SCORES]), policy=pol)
-    c.db.execute("INSERT INTO projects(slug,title,status,dossier,created_at,updated_at) VALUES('p','P','candidate','{}',0,0)")
+    c.db.execute(
+        "INSERT INTO projects(slug,title,status,dossier,created_at,updated_at) VALUES('p','P','candidate','{}',0,0)"
+    )
     c.queue.enqueue(TaskSpec("score_projects", "score", provider_pref="codex"))
     run(c, 3)
     assert c.db.scalar("SELECT count(*) FROM tasks WHERE kind='cross_review'") == 0
@@ -329,10 +410,22 @@ def test_handler_using_router_directly_fails(root, monkeypatch):
 
 def test_static_no_bypass_in_supported_interfaces():
     """Workflows, integrations, scheduler and CLI never touch providers except via the gateway."""
-    forbidden = [r"router\.execute\(", r"_GATEWAY_TOKEN", r"ClaudeProvider\(", r"CodexProvider\(", r"\.check\(\)",
-                 r"import subprocess", r"run_process\(", r"\bclaude -p\b", r"codex exec"]
-    files = list((PKG / "workflows").glob("*.py")) + list((PKG / "integrations").glob("*.py")) + \
-        [PKG / "scheduler.py", PKG / "cli.py", PKG / "task_queue.py", PKG / "approvals.py"]
+    forbidden = [
+        r"router\.execute\(",
+        r"_GATEWAY_TOKEN",
+        r"ClaudeProvider\(",
+        r"CodexProvider\(",
+        r"\.check\(\)",
+        r"import subprocess",
+        r"run_process\(",
+        r"\bclaude -p\b",
+        r"codex exec",
+    ]
+    files = (
+        list((PKG / "workflows").glob("*.py"))
+        + list((PKG / "integrations").glob("*.py"))
+        + [PKG / "scheduler.py", PKG / "cli.py", PKG / "task_queue.py", PKG / "approvals.py"]
+    )
     hits = [(f.name, p) for f in files for p in forbidden if re.search(p, f.read_text())]
     assert hits == []
     # gateway.py is the sole holder of the token outside the router itself
@@ -346,13 +439,18 @@ def test_every_invocation_has_manifest(root):
         c.queue.enqueue(TaskSpec("llm", f"t{i}", payload={"prompt": f"distinct {i}"}))
     run(c)
     assert c.db.scalar("SELECT count(*) FROM provider_executions") == 3
-    assert c.db.scalar("SELECT count(*) FROM context_manifests WHERE outcome='invoked' "
-                       "AND provider_execution_id IS NOT NULL") == 3
+    assert (
+        c.db.scalar(
+            "SELECT count(*) FROM context_manifests WHERE outcome='invoked' AND provider_execution_id IS NOT NULL"
+        )
+        == 3
+    )
 
 
 def test_permission_validation(root):
     c = make_ctx(root, providers())
     from cbid_rnd.gateway import PermissionDenied
+
     with pytest.raises(PermissionDenied):
         c.gateway.invoke(InvokeSpec(purpose="p", instructions="x", system="s", tools=["Bash"]))
     with pytest.raises(PermissionDenied):
@@ -381,7 +479,8 @@ def test_model_result_survives_crash_before_completion(root):
         " 'codex': ScriptedProvider('codex')})\n"
         "t = c.queue.claim('doomed', lease_s=1)\n"
         "HANDLERS['llm'](c, t)\n"
-        "os._exit(9)\n" % (str(ROOT / "tests"), str(root)))
+        "os._exit(9)\n" % (str(ROOT / "tests"), str(root))
+    )
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert out.returncode == 9, out.stderr
     assert c.db.scalar("SELECT count(*) FROM provider_executions") == 1
@@ -409,7 +508,9 @@ def test_interactive_lane_cannot_consume_research_reserve(root, monkeypatch):
     c = make_ctx(root, providers(), policy={"invocations": {"max_per_day": 3}, "lanes": {"reserve_for_research": 2}})
     monkeypatch.delenv("CBID_LANE", raising=False)
     for i in range(2):
-        c.queue.enqueue(TaskSpec("llm", f"interactive {i}", payload={"prompt": f"question {i}"}, idempotency_key=f"i{i}"))
+        c.queue.enqueue(
+            TaskSpec("llm", f"interactive {i}", payload={"prompt": f"question {i}"}, idempotency_key=f"i{i}")
+        )
     run(c)
     assert n_calls(c) == 1  # interactive lane cap = 3 - 2 = 1; the second call is deferred, not run
     assert c.db.scalar("SELECT count(*) FROM gateway_events WHERE event='lane_blocked'") >= 1

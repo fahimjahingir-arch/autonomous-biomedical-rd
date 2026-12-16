@@ -2,6 +2,7 @@
 The security boundary is OS-enforced (namespaces, pivot_root into a minimal read-only filesystem, no network,
 no capabilities, resource limits; see _jail.py). The AST check below is only an early reject (defence in depth).
 Only the scientific-computing interpreter is ever launched; model providers are reached only via the gateway."""
+
 from __future__ import annotations
 
 import ast
@@ -11,10 +12,38 @@ import time
 from pathlib import Path
 from typing import Any
 
-ALLOWED_IMPORTS = {"math", "json", "csv", "statistics", "itertools", "functools", "dataclasses", "random", "typing",
-                   "numpy", "scipy", "matplotlib", "collections", "fractions", "decimal", "cmath"}
-BANNED_NAMES = {"eval", "exec", "compile", "__import__", "globals", "locals", "getattr", "setattr", "delattr", "input",
-                "breakpoint", "vars"}
+ALLOWED_IMPORTS = {
+    "math",
+    "json",
+    "csv",
+    "statistics",
+    "itertools",
+    "functools",
+    "dataclasses",
+    "random",
+    "typing",
+    "numpy",
+    "scipy",
+    "matplotlib",
+    "collections",
+    "fractions",
+    "decimal",
+    "cmath",
+}
+BANNED_NAMES = {
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+    "globals",
+    "locals",
+    "getattr",
+    "setattr",
+    "delattr",
+    "input",
+    "breakpoint",
+    "vars",
+}
 SCI_PYTHON = ".venv-sci/bin/python"  # relative to the working root; override with $CBID_SCI_PYTHON
 
 
@@ -43,8 +72,16 @@ def check_script(src: str) -> list[str]:
     return problems
 
 
-DEFAULT_LIMITS = {"memory_bytes": 2 * 1024 ** 3, "cpu_s": 240, "file_bytes": 20 * 1024 ** 2, "open_files": 128,
-                  "processes": 64, "output_bytes": 50 * 1024 ** 2, "output_files": 100, "tmp_mb": 64}
+DEFAULT_LIMITS = {
+    "memory_bytes": 2 * 1024**3,
+    "cpu_s": 240,
+    "file_bytes": 20 * 1024**2,
+    "open_files": 128,
+    "processes": 64,
+    "output_bytes": 50 * 1024**2,
+    "output_files": 100,
+    "tmp_mb": 64,
+}
 JAIL = Path(__file__).resolve().parent / "_jail.py"
 HOST_PYTHON = "/usr/bin/python3"
 _probe_cache: dict[str, Any] = {}
@@ -58,6 +95,7 @@ def _venv_python(root: Path) -> tuple[str, str]:
     """The scientific interpreter: $CBID_SCI_PYTHON, else <root>/.venv-sci, else ./.venv-sci (e.g. a test root).
     It must be a venv built on the host /usr/bin/python3, because only /usr and the venv are mounted in the jail."""
     import os
+
     env = os.environ.get("CBID_SCI_PYTHON")
     py_path = Path(env) if env else root / SCI_PYTHON
     if not env and not py_path.exists():
@@ -73,6 +111,7 @@ def _jail_run(root: Path, run_dir: Path, script: str, timeout: int, limits: dict
     import shutil
     import signal
     import tempfile
+
     for tool in ("unshare", "setpriv"):
         if not shutil.which(tool, path="/usr/bin:/bin"):
             raise IsolationUnavailable(f"{tool} not found")
@@ -83,26 +122,63 @@ def _jail_run(root: Path, run_dir: Path, script: str, timeout: int, limits: dict
         raise IsolationUnavailable(f"scientific interpreter not found: {py}")
     jail_root = tempfile.mkdtemp(prefix="cbid-jail-")
     logs = Path(tempfile.mkdtemp(prefix="cbid-jail-logs-"))
-    spec = {"jail_root": jail_root, "venv": venv, "work": str(run_dir.resolve()), "python_name": Path(py).name, "script": script,
-            "tmp_mb": limits["tmp_mb"], "limits": {k: int(limits[k]) for k in
-                                                    ("memory_bytes", "cpu_s", "file_bytes", "open_files", "processes")},
-            "env": {"PATH": "/usr/bin:/bin", "HOME": "/work", "MPLBACKEND": "Agg", "MPLCONFIGDIR": "/tmp/mpl",
-                    "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
-                    "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8", "XDG_CACHE_HOME": "/tmp/cache"}}
-    cmd = ["unshare", "--user", "--map-root-user", "--net", "--mount", "--pid", "--ipc", "--uts", "--fork",
-           "--kill-child", HOST_PYTHON, "-I", "-S", str(JAIL), _json.dumps(spec)]
+    spec = {
+        "jail_root": jail_root,
+        "venv": venv,
+        "work": str(run_dir.resolve()),
+        "python_name": Path(py).name,
+        "script": script,
+        "tmp_mb": limits["tmp_mb"],
+        "limits": {k: int(limits[k]) for k in ("memory_bytes", "cpu_s", "file_bytes", "open_files", "processes")},
+        "env": {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/work",
+            "MPLBACKEND": "Agg",
+            "MPLCONFIGDIR": "/tmp/mpl",  # noqa: S108 - the jail's private tmpfs
+            "OPENBLAS_NUM_THREADS": "1",
+            "OMP_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "LANG": "C.UTF-8",
+            "XDG_CACHE_HOME": "/tmp/cache",  # noqa: S108
+        },
+    }
+    cmd = [
+        "unshare",
+        "--user",
+        "--map-root-user",
+        "--net",
+        "--mount",
+        "--pid",
+        "--ipc",
+        "--uts",
+        "--fork",
+        "--kill-child",
+        HOST_PYTHON,
+        "-I",
+        "-S",
+        str(JAIL),
+        _json.dumps(spec),
+    ]
     t0 = time.time()
     try:
         with open(logs / "out", "wb") as out, open(logs / "err", "wb") as err:
-            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env={"PATH": "/usr/bin:/bin"},
-                                    cwd="/", start_new_session=True)
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                env={"PATH": "/usr/bin:/bin"},
+                cwd="/",
+                start_new_session=True,
+            )
             try:
                 code = proc.wait(timeout=timeout)
                 timed_out = False
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 code, timed_out = proc.wait(), True
-        read = lambda f, n: (logs / f).read_bytes()[-n:].decode(errors="replace")  # noqa: E731 (bounded by RLIMIT_FSIZE)
+        read = lambda f, n: (logs / f).read_bytes()[-n:].decode(errors="replace")
         stdout, stderr = read("out", 20000), read("err", 5000)
     finally:
         shutil.rmtree(logs, ignore_errors=True)
@@ -113,11 +189,19 @@ def _jail_run(root: Path, run_dir: Path, script: str, timeout: int, limits: dict
     if code == 125 and "JAIL_SETUP_FAILED" in stderr:
         raise IsolationUnavailable(stderr.strip()[-400:])
     status = "timeout" if timed_out else "ok" if code == 0 else "error"
-    if code in (128 + signal.SIGXCPU, 128 + signal.SIGXFSZ, 128 + signal.SIGKILL) or "MemoryError" in stderr \
-            or "File too large" in stderr:
+    if (
+        code in (128 + signal.SIGXCPU, 128 + signal.SIGXFSZ, 128 + signal.SIGKILL)
+        or "MemoryError" in stderr
+        or "File too large" in stderr
+    ):
         status = "limit_exceeded"
-    return {"exit_code": -9 if timed_out else code, "stdout": stdout, "stderr": stderr if not timed_out else
-            f"timeout after {timeout}s\n{stderr}", "seconds": round(time.time() - t0, 1), "status": status}
+    return {
+        "exit_code": -9 if timed_out else code,
+        "stdout": stdout,
+        "stderr": stderr if not timed_out else f"timeout after {timeout}s\n{stderr}",
+        "seconds": round(time.time() - t0, 1),
+        "status": status,
+    }
 
 
 PROBE = """import json, os, socket
@@ -145,6 +229,7 @@ def isolation_check(root: Path, max_age_s: float = 600) -> dict[str, Any]:
     import json as _json
     import shutil
     import tempfile
+
     hit = _probe_cache.get("result")
     if hit and time.time() - hit["at"] < max_age_s:
         return hit
@@ -176,8 +261,9 @@ def isolation_check(root: Path, max_age_s: float = 600) -> dict[str, Any]:
     return res
 
 
-def run_sandboxed(root: Path, workdir: Path, script: str = "model.py", timeout: int = 300,
-                  limits: dict | None = None) -> dict[str, Any]:
+def run_sandboxed(
+    root: Path, workdir: Path, script: str = "model.py", timeout: int = 300, limits: dict | None = None
+) -> dict[str, Any]:
     """Execute a model-written analysis script under OS-enforced isolation (the AST check is only an early,
     defence-in-depth reject). Each run gets a FRESH empty directory workdir/runs/<id>/ containing a copy of the
     script; it is the only writable path, so every output file was produced by this run. Fails closed: if the
@@ -190,8 +276,14 @@ def run_sandboxed(root: Path, workdir: Path, script: str = "model.py", timeout: 
         raise ValueError("script failed the static check")
     probe = isolation_check(root)
     if not probe["ok"]:
-        return {"exit_code": None, "status": "isolation_unavailable", "stdout": "", "seconds": 0,
-                "stderr": "not executed: OS isolation unavailable: " + "; ".join(probe.get("problems", [])), "run_dir": None}
+        return {
+            "exit_code": None,
+            "status": "isolation_unavailable",
+            "stdout": "",
+            "seconds": 0,
+            "stderr": "not executed: OS isolation unavailable: " + "; ".join(probe.get("problems", [])),
+            "run_dir": None,
+        }
     run_dir = workdir / "runs" / time.strftime("%Y%m%d-%H%M%S") / ""
     run_dir = Path(str(run_dir)[:-1] if str(run_dir).endswith("/") else run_dir)
     i = 0
@@ -204,15 +296,25 @@ def run_sandboxed(root: Path, workdir: Path, script: str = "model.py", timeout: 
     try:
         out = _jail_run(root, run_dir, script, timeout, lim)
     except IsolationUnavailable as e:
-        return {"exit_code": None, "status": "isolation_unavailable", "stdout": "", "seconds": 0,
-                "stderr": f"not executed: {e}", "run_dir": str(run_dir)}
+        return {
+            "exit_code": None,
+            "status": "isolation_unavailable",
+            "stdout": "",
+            "seconds": 0,
+            "stderr": f"not executed: {e}",
+            "run_dir": str(run_dir),
+        }
     files = [f for f in run_dir.rglob("*") if f.is_file() and f.name != script]
     total = sum(f.stat().st_size for f in files)
     if total > lim["output_bytes"] or len(files) > lim["output_files"]:
         out["status"] = "limit_exceeded"
         out["stderr"] += f"\noutput limit exceeded: {len(files)} files, {total} bytes"
-    out.update(run_dir=str(run_dir), started_at=started, output_files=sorted(str(f.relative_to(run_dir)) for f in files),
-               output_bytes=total)
+    out.update(
+        run_dir=str(run_dir),
+        started_at=started,
+        output_files=sorted(str(f.relative_to(run_dir)) for f in files),
+        output_bytes=total,
+    )
     return out
 
 
@@ -221,6 +323,7 @@ def validate_results(run: dict[str, Any], name: str = "results.json") -> tuple[b
     zero exit, produced inside this run's fresh directory after it started, strict JSON (no NaN/Infinity),
     a non-empty object. Returns (valid, reason, data)."""
     import json as _json
+
     if run.get("status") != "ok" or run.get("exit_code") != 0:
         return False, f"run status {run.get('status')} (exit {run.get('exit_code')})", None
     f = Path(run.get("run_dir") or "/nonexistent") / name
@@ -231,6 +334,7 @@ def validate_results(run: dict[str, Any], name: str = "results.json") -> tuple[b
 
     def _bad_const(c):
         raise ValueError(f"non-finite number {c}")
+
     try:
         data = _json.loads(f.read_text(), parse_constant=_bad_const)
     except (ValueError, UnicodeDecodeError) as e:

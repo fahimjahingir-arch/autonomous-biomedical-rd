@@ -52,3 +52,23 @@ branch = true
 
 [tool.coverage.report]
 skip_empty = true
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["src", "tests", "evals", "examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "SIM", "RUF"]
+# E501: the formatter owns line length; remaining long lines are strings and prompts.
+# S101: assert is used for internal invariants and in tests.
+# S608: every string-built query was audited; only "?" placeholder lists and constant clauses are interpolated.
+# S603/S606: provider and jail processes are started from fixed argv lists, never through a shell.
+# BLE001/S110: broad catches are confined to worker/transport boundaries that must not crash the scheduler.
+# Style-only rules below are left to review.
+ignore = ["E501", "S101", "S608", "S603", "S606", "BLE001", "S110",
+          "SIM105", "SIM102", "SIM103", "SIM115", "RUF005", "RUF059", "UP031", "UP042", "RUF001", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "RUF012", "RUF015", "RUF043", "F841"]
+"evals/**" = ["S", "BLE001"]

@@ -1,4 +1,5 @@
 """Task queue, scheduler, approvals, persistence and recovery."""
+
 from __future__ import annotations
 
 import subprocess
@@ -8,8 +9,8 @@ import time
 
 import pytest
 
-from cbid_rnd.approvals import ApprovalError
 from cbid_rnd.app import build_scheduler
+from cbid_rnd.approvals import ApprovalError
 from cbid_rnd.db import now
 from cbid_rnd.models import TaskSpec
 from cbid_rnd.providers import Outcome
@@ -83,6 +84,7 @@ def test_concurrent_claims_never_duplicate(root):
             with lock:
                 claimed.append(t.id)
         c.db.close()
+
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
     [t.start() for t in threads]
     [t.join() for t in threads]
@@ -148,7 +150,8 @@ def test_recovery_after_hard_kill(root):
         "c = make_ctx(Path(%r), extra={'scheduler': {'lease_s': 1}})\n"
         "t = c.queue.claim('doomed', lease_s=1)\n"
         "print(t.id, flush=True)\n"
-        "os._exit(9)\n" % (str(ROOT / "tests"), str(root)))
+        "os._exit(9)\n" % (str(ROOT / "tests"), str(root))
+    )
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert out.stdout.strip() == tid, out.stderr
     assert c.queue.get(tid).status == "running"
@@ -188,8 +191,13 @@ def test_scheduler_unknown_kind_fails_permanently(ctx):
 
 
 def test_scheduler_defers_when_all_providers_down(root):
-    c = make_ctx(root, {"claude": ScriptedProvider("claude", [Outcome.USAGE_LIMIT]),
-                        "codex": ScriptedProvider("codex", [Outcome.USAGE_LIMIT])})
+    c = make_ctx(
+        root,
+        {
+            "claude": ScriptedProvider("claude", [Outcome.USAGE_LIMIT]),
+            "codex": ScriptedProvider("codex", [Outcome.USAGE_LIMIT]),
+        },
+    )
     tid = c.queue.enqueue(TaskSpec("llm", "think", payload={"prompt": "hello"}))
     summary = build_scheduler(c).run(max_tasks=3)
     t = c.queue.get(tid)
@@ -201,8 +209,9 @@ def test_malformed_output_repaired_once_within_policy(root):
     cl = ScriptedProvider("claude", ["not json", {"answer": 4}])
     c = make_ctx(root, {"claude": cl, "codex": ScriptedProvider("codex")})
     schema = {"type": "object", "required": ["answer"], "properties": {"answer": {"type": "integer"}}}
-    tid = c.queue.enqueue(TaskSpec("llm", "q", payload={"prompt": "2+2", "schema": schema}, provider_pref="claude",
-                                   allow_fallback=False))
+    tid = c.queue.enqueue(
+        TaskSpec("llm", "q", payload={"prompt": "2+2", "schema": schema}, provider_pref="claude", allow_fallback=False)
+    )
     build_scheduler(c).run(max_tasks=5)
     t = c.queue.get(tid)
     assert t.status == "succeeded" and t.result["data"] == {"answer": 4} and t.attempts == 0
@@ -278,7 +287,9 @@ def test_approval_expiry(ctx):
 def test_execute_once_and_payload_binding(ctx):
     payload = {"to": "x@example.org", "body": "hi"}
     aid = ctx.approvals.request("external_communication", "mail", payload, requested_by="t", idempotency_key="m1")
-    assert ctx.approvals.request("external_communication", "mail", payload, requested_by="t", idempotency_key="m1") == aid
+    assert (
+        ctx.approvals.request("external_communication", "mail", payload, requested_by="t", idempotency_key="m1") == aid
+    )
     with pytest.raises(ApprovalError, match="pending"):
         ctx.approvals.execute_once(aid, payload, lambda: 1)
     ctx.approvals.approve(aid, "human")

@@ -1,4 +1,5 @@
 """Structured JSON-lines logging with secret redaction."""
+
 from __future__ import annotations
 
 import json
@@ -6,17 +7,17 @@ import logging
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import SECRET_ENV_KEYS
 
 _TOKEN_PATTERNS = [
-    re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),                 # OpenAI / Anthropic style keys
+    re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),  # OpenAI / Anthropic style keys
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}"),
-    re.compile(r"\b\d{6,12}:[A-Za-z0-9_\-]{30,}\b"),       # Telegram bot tokens
-    re.compile(r"ya29\.[A-Za-z0-9_\-]{20,}"),               # Google OAuth access tokens
-    re.compile(r"1//[A-Za-z0-9_\-]{20,}"),                  # Google refresh tokens
+    re.compile(r"\b\d{6,12}:[A-Za-z0-9_\-]{30,}\b"),  # Telegram bot tokens
+    re.compile(r"ya29\.[A-Za-z0-9_\-]{20,}"),  # Google OAuth access tokens
+    re.compile(r"1//[A-Za-z0-9_\-]{20,}"),  # Google refresh tokens
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{20,}"),
 ]
 
@@ -36,7 +37,7 @@ def redact(text: str) -> str:
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload = {
-            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+            "ts": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "msg": redact(record.getMessage()),

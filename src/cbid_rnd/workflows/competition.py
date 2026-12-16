@@ -1,5 +1,6 @@
 """Competition requirements: retrieve the official page (or a director-supplied copy), extract
 requirements with verbatim quotes, and keep a checklist. Nothing is assumed before verification."""
+
 from __future__ import annotations
 
 import html
@@ -8,22 +9,44 @@ from pathlib import Path
 from typing import Any
 
 from ..db import dumps, now
+from ..gateway import ContextItem
 from ..scheduler import Context, PermanentTaskError
 from ..task_queue import Task
-from ..gateway import ContextItem
 from .common import call_model, http_client, quote_supported
 from .roles import untrusted
 
 COMPETITION_URL = "https://cbid.bme.jhu.edu/news-events/design-competition/"
 
 REQ_SCHEMA = {
-    "type": "object", "required": ["requirements"],
-    "properties": {"requirements": {"type": "array", "items": {
-        "type": "object", "required": ["category", "requirement", "quote"],
-        "properties": {"category": {"type": "string", "enum": [
-            "eligibility", "team", "deadline", "judging_criteria", "deliverable", "format", "prize", "other"]},
-            "requirement": {"type": "string"}, "quote": {"type": "string"}}}},
-        "not_found": {"type": "array", "items": {"type": "string"}}},
+    "type": "object",
+    "required": ["requirements"],
+    "properties": {
+        "requirements": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["category", "requirement", "quote"],
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": [
+                            "eligibility",
+                            "team",
+                            "deadline",
+                            "judging_criteria",
+                            "deliverable",
+                            "format",
+                            "prize",
+                            "other",
+                        ],
+                    },
+                    "requirement": {"type": "string"},
+                    "quote": {"type": "string"},
+                },
+            },
+        },
+        "not_found": {"type": "array", "items": {"type": "string"}},
+    },
 }
 
 
@@ -95,15 +118,25 @@ def extract_deterministic(text: str, raw_html: str = "") -> dict[str, Any] | Non
         elif section == "judging_criteria":
             m = _WEIGHT.match(ln)
             if m:
-                last_criterion = {"criterion": m.group("name").strip(), "weight_pct": int(m.group("w")),
-                                  "description": "", "quote": ln}
+                last_criterion = {
+                    "criterion": m.group("name").strip(),
+                    "weight_pct": int(m.group("w")),
+                    "description": "",
+                    "quote": ln,
+                }
                 rubric.append(last_criterion)
-                reqs.append({"category": "judging_criteria", "requirement": f"{last_criterion['criterion']} "
-                             f"({last_criterion['weight_pct']}%)", "quote": ln})
+                reqs.append(
+                    {
+                        "category": "judging_criteria",
+                        "requirement": f"{last_criterion['criterion']} ({last_criterion['weight_pct']}%)",
+                        "quote": ln,
+                    }
+                )
             elif last_criterion is not None and not last_criterion["description"]:
                 last_criterion["description"] = ln
-                reqs.append({"category": "judging_criteria",
-                             "requirement": f"{last_criterion['criterion']}: {ln}", "quote": ln})
+                reqs.append(
+                    {"category": "judging_criteria", "requirement": f"{last_criterion['criterion']}: {ln}", "quote": ln}
+                )
             else:
                 reqs.append({"category": "deliverable", "requirement": ln, "quote": ln})
         else:
@@ -120,20 +153,41 @@ def extract_deterministic(text: str, raw_html: str = "") -> dict[str, Any] | Non
     for ln in lines:
         m = re.search(r"\b(?:either|any|one) of the (\d+) tracks\b", ln, re.I)
         if m and int(m.group(1)) != len(tracks):
-            issues.append(f"page says '{m.group(0)}' but lists {len(tracks)} tracks: {tracks} "
-                          f"(quote: \"{ln}\")")
+            issues.append(f"page says '{m.group(0)}' but lists {len(tracks)} tracks: {tracks} (quote: \"{ln}\")")
     links = []
-    for href, label in re.findall(r'<a [^>]*href="(https://docs\.google\.com/forms/[^"]+)"[^>]*>(.*?)</a>',
-                                  raw_html, re.S | re.I):
-        links.append({"purpose": "application form (button on official page)", "url": html.unescape(href),
-                      "label": html_to_text(label).strip()})
-    images = sorted(set(re.findall(r'(https://[^"\s]+?/(?:\d{4}-)?[^"/\s]*flyer[^"/\s]*\.(?:png|jpe?g))', raw_html, re.I)))
-    not_found = [label for cat, label in [("prize", "2027 prize amounts (page lists only past prize pools)"),
-                                          ("team", "maximum team size")] if cat not in have]
+    for href, label in re.findall(
+        r'<a [^>]*href="(https://docs\.google\.com/forms/[^"]+)"[^>]*>(.*?)</a>', raw_html, re.S | re.I
+    ):
+        links.append(
+            {
+                "purpose": "application form (button on official page)",
+                "url": html.unescape(href),
+                "label": html_to_text(label).strip(),
+            }
+        )
+    images = sorted(
+        set(re.findall(r'(https://[^"\s]+?/(?:\d{4}-)?[^"/\s]*flyer[^"/\s]*\.(?:png|jpe?g))', raw_html, re.I))
+    )
+    not_found = [
+        label
+        for cat, label in [
+            ("prize", "2027 prize amounts (page lists only past prize pools)"),
+            ("team", "maximum team size"),
+        ]
+        if cat not in have
+    ]
     if images:
         not_found.append(f"text inside embedded flyer image(s), not machine-read: {images[0]}")
-    return {"requirements": reqs, "deadlines": deadlines, "rubric": rubric, "tracks": tracks, "cycle": cycle,
-            "consistency_issues": issues, "links": links, "not_found": not_found}
+    return {
+        "requirements": reqs,
+        "deadlines": deadlines,
+        "rubric": rubric,
+        "tracks": tracks,
+        "cycle": cycle,
+        "consistency_issues": issues,
+        "links": links,
+        "not_found": not_found,
+    }
 
 
 def competition_requirements(ctx: Context, task: Task) -> dict[str, Any]:
@@ -153,10 +207,17 @@ def competition_requirements(ctx: Context, task: Task) -> dict[str, Any]:
         url = p.get("url", COMPETITION_URL)
         status, body = http_client(ctx).get(url)
         if status != 200:
-            ctx.db.execute("INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
-                           ("blocker", f"Competition page returned HTTP {status} to automated retrieval. Please save the "
-                            f"page from a browser to research/competition/source.html and run: cbid competition "
-                            f"--source-file research/competition/source.html", f"competition-http-{status}", now()))
+            ctx.db.execute(
+                "INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
+                (
+                    "blocker",
+                    f"Competition page returned HTTP {status} to automated retrieval. Please save the "
+                    f"page from a browser to research/competition/source.html and run: cbid competition "
+                    f"--source-file research/competition/source.html",
+                    f"competition-http-{status}",
+                    now(),
+                ),
+            )
             raise PermanentTaskError(f"HTTP {status} from competition site (automated access refused; not bypassing)")
         raw = body.decode("utf-8", errors="replace")
         provenance = f"retrieved {url} HTTP 200"
@@ -165,19 +226,38 @@ def competition_requirements(ctx: Context, task: Task) -> dict[str, Any]:
     det = extract_deterministic(text, raw)
     if det is not None:
         return _persist(ctx, out_dir, provenance, "deterministic", det["requirements"], det["not_found"], det)
-    prompt = ("Extract every concrete requirement from this official competition page: eligibility, team composition, "
-              "deadlines (with dates exactly as written), judging criteria (with weights if stated), deliverables and "
-              "format. Each item needs an EXACT verbatim `quote` from the page. List in not_found the standard items "
-              "(eligibility, deadline, judging criteria, deliverables, team rules) the page does not state.")
-    page = ContextItem("competition_page", untrusted("competition_page", text, 30000), source="evidence", essential=True)
-    out = call_model(ctx, task, prompt, items=[page], schema=REQ_SCHEMA, role="competition_strategy",
-                     checkpoint="requirements")
-    return _persist(ctx, out_dir, provenance, out.provider, out.result.data["requirements"],
-                    out.result.data.get("not_found", []), {})
+    prompt = (
+        "Extract every concrete requirement from this official competition page: eligibility, team composition, "
+        "deadlines (with dates exactly as written), judging criteria (with weights if stated), deliverables and "
+        "format. Each item needs an EXACT verbatim `quote` from the page. List in not_found the standard items "
+        "(eligibility, deadline, judging criteria, deliverables, team rules) the page does not state."
+    )
+    page = ContextItem(
+        "competition_page", untrusted("competition_page", text, 30000), source="evidence", essential=True
+    )
+    out = call_model(
+        ctx, task, prompt, items=[page], schema=REQ_SCHEMA, role="competition_strategy", checkpoint="requirements"
+    )
+    return _persist(
+        ctx,
+        out_dir,
+        provenance,
+        out.provider,
+        out.result.data["requirements"],
+        out.result.data.get("not_found", []),
+        {},
+    )
 
 
-def _persist(ctx: Context, out_dir: Path, provenance: str, extracted_by: str, reqs: list[dict[str, Any]],
-             not_found: list[str], extra: dict[str, Any]) -> dict[str, Any]:
+def _persist(
+    ctx: Context,
+    out_dir: Path,
+    provenance: str,
+    extracted_by: str,
+    reqs: list[dict[str, Any]],
+    not_found: list[str],
+    extra: dict[str, Any],
+) -> dict[str, Any]:
     text = (out_dir / "page.txt").read_text()
     verified, unverified = [], []
     page_lines = set(text.splitlines())
@@ -186,29 +266,48 @@ def _persist(ctx: Context, out_dir: Path, provenance: str, extracted_by: str, re
             (verified if r["quote"] in page_lines else unverified).append(r)
             continue
         (verified if quote_supported(r["quote"], text) else unverified).append(r)
-    result = {"provenance": provenance, "retrieved_at": now(), "extracted_by": extracted_by,
-              "verified": verified, "rejected_unquoted": unverified, "not_found": not_found}
+    result = {
+        "provenance": provenance,
+        "retrieved_at": now(),
+        "extracted_by": extracted_by,
+        "verified": verified,
+        "rejected_unquoted": unverified,
+        "not_found": not_found,
+    }
     for k in ("cycle", "deadlines", "rubric", "tracks", "consistency_issues", "links"):
         if k in extra:
             result[k] = extra[k]
     (out_dir / "requirements.json").write_text(dumps(result))
-    md = ["# CBID competition requirements (auto-extracted, quote-verified)", "",
-          f"Provenance: {provenance}  ", f"Extracted by: {extracted_by}  ", f"Cycle: {extra.get('cycle', 'unknown')}", ""]
+    md = [
+        "# CBID competition requirements (auto-extracted, quote-verified)",
+        "",
+        f"Provenance: {provenance}  ",
+        f"Extracted by: {extracted_by}  ",
+        f"Cycle: {extra.get('cycle', 'unknown')}",
+        "",
+    ]
     if extra.get("deadlines"):
         md += ["## Deadlines", "| Date as written | Event | Year |", "|---|---|---|"]
-        md += [f"| {d['date_as_written']} | {d['event']} | {d.get('year_inferred', '')}"
-               f"{' (inferred)' if d.get('year_inferred') else ''} |" for d in extra["deadlines"]]
+        md += [
+            f"| {d['date_as_written']} | {d['event']} | {d.get('year_inferred', '')}"
+            f"{' (inferred)' if d.get('year_inferred') else ''} |"
+            for d in extra["deadlines"]
+        ]
         md.append("")
     if extra.get("rubric"):
         md += ["## Judging rubric (Design Brief)", "| Criterion | Weight | Description |", "|---|---|---|"]
         md += [f"| {r['criterion']} | {r['weight_pct']}% | {r['description']} |" for r in extra["rubric"]]
         md.append("")
     if extra.get("consistency_issues"):
-        md += ["## Inconsistencies on the official page (ask organisers)"] + [f"- {x}" for x in extra["consistency_issues"]] + [""]
+        md += (
+            ["## Inconsistencies on the official page (ask organisers)"]
+            + [f"- {x}" for x in extra["consistency_issues"]]
+            + [""]
+        )
     if extra.get("links"):
         md += ["## Links"] + [f"- {x['purpose']}: {x['url']}" for x in extra["links"]] + [""]
     md += ["## All verified requirements", "| Category | Requirement | Verbatim source quote |", "|---|---|---|"]
-    md += [f"| {r['category']} | {r['requirement']} | \"{r['quote']}\" |" for r in verified]
+    md += [f'| {r["category"]} | {r["requirement"]} | "{r["quote"]}" |' for r in verified]
     if unverified:
         md += ["", "## Rejected (quote not found verbatim on the page)"] + [f"- {r['requirement']}" for r in unverified]
     md += ["", "## Not stated on the page (must be verified elsewhere)"] + [f"- {x}" for x in result["not_found"]]

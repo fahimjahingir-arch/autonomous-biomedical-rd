@@ -1,4 +1,5 @@
 """Persistent scheduler: worker pool, retries with backoff, recurring tasks, recovery, graceful shutdown."""
+
 from __future__ import annotations
 
 import fcntl
@@ -7,16 +8,16 @@ import os
 import signal
 import socket
 import threading
-import time
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .approvals import ApprovalManager
 from .config import Settings
-from .db import Database, dumps, now
-from .gateway import (ContextTooLarge, DeterministicViolation, InvocationFailed, PermissionDenied, RetryCapReached)
+from .db import Database, now
+from .gateway import ContextTooLarge, DeterministicViolation, PermissionDenied, RetryCapReached
 from .logging_setup import get_logger, log_event
 from .providers import AllProvidersUnavailable, BudgetExceeded, ProviderRouter, backoff_delay
 from .task_queue import Task, TaskQueue
@@ -39,10 +40,10 @@ class Context:
     queue: TaskQueue
     router: ProviderRouter
     approvals: ApprovalManager
-    extras: dict[str, Any] = field(default_factory=dict)   # injectable clients (http, gmail, telegram)
-    policy: Any = None       # cbid_rnd.policy.ContextPolicy  (controls runtime limits)
-    gateway: Any = None      # cbid_rnd.gateway.ModelGateway  (the only route to providers)
-    cache: Any = None        # cbid_rnd.gateway.Cache
+    extras: dict[str, Any] = field(default_factory=dict)  # injectable clients (http, gmail, telegram)
+    policy: Any = None  # cbid_rnd.policy.ContextPolicy  (controls runtime limits)
+    gateway: Any = None  # cbid_rnd.gateway.ModelGateway  (the only route to providers)
+    cache: Any = None  # cbid_rnd.gateway.Cache
 
 
 Handler = Callable[[Context, Task], Any]
@@ -106,6 +107,7 @@ class Scheduler:
         def _stop(signum, _frame):
             log_event(log, "shutdown signal received; finishing in-flight tasks", signal=signum)
             self.stop_event.set()
+
         signal.signal(signal.SIGINT, _stop)
         signal.signal(signal.SIGTERM, _stop)
 
@@ -132,8 +134,16 @@ class Scheduler:
         except Exception as e:  # RetryableTaskError, InvocationFailed or unexpected bug: retry with backoff
             delay = backoff_delay(task.attempts + 1, self.base_s, self.max_backoff_s)
             status = q.fail(task.id, f"{type(e).__name__}: {e}", retryable=True, delay_s=delay, worker=worker)
-            log_event(log, "task failed", logging.WARNING, task_id=task.id, kind=task.kind, error=str(e)[:300],
-                      new_status=status, retry_in_s=round(delay))
+            log_event(
+                log,
+                "task failed",
+                logging.WARNING,
+                task_id=task.id,
+                kind=task.kind,
+                error=str(e)[:300],
+                new_status=status,
+                retry_in_s=round(delay),
+            )
             return "retry" if status == "pending" else "failed"
         q.complete(task.id, result, worker=worker)
         log_event(log, "task succeeded", task_id=task.id, kind=task.kind)
@@ -141,9 +151,15 @@ class Scheduler:
             self._after_success(task)
         except Exception as e:  # the task DID succeed; report the lost obligation instead (audit B10)
             self.ctx.db.record_failure("review_policy", "obligation_not_enqueued", str(e), task.id)
-            self.ctx.db.execute("INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) "
-                                "VALUES(?,?,?,?)", ("review_backlog", f"Could not enqueue required review for "
-                                f"{task.id}: {e}", f"review-fail:{task.id}", now()))
+            self.ctx.db.execute(
+                "INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
+                (
+                    "review_backlog",
+                    f"Could not enqueue required review for {task.id}: {e}",
+                    f"review-fail:{task.id}",
+                    now(),
+                ),
+            )
         return "succeeded"
 
     def _after_success(self, task: Task) -> None:
@@ -156,26 +172,43 @@ class Scheduler:
             return
         if policy.impact(task.kind) != "high_impact":
             return  # routine/moderate: deterministic validation or a single model only
-        implementer = self.ctx.db.scalar("SELECT provider FROM provider_executions WHERE task_id=? AND outcome='ok' "
-                                         "ORDER BY id DESC LIMIT 1", (task.id,))
+        implementer = self.ctx.db.scalar(
+            "SELECT provider FROM provider_executions WHERE task_id=? AND outcome='ok' ORDER BY id DESC LIMIT 1",
+            (task.id,),
+        )
         if implementer is None:
             gw.event("review_not_needed_no_new_model_output", task.id)
             return
-        n_today = self.ctx.db.scalar("SELECT count(*) FROM tasks WHERE kind='cross_review' AND created_at>=?",
-                                     (now() - 86400,), 0)
+        n_today = self.ctx.db.scalar(
+            "SELECT count(*) FROM tasks WHERE kind='cross_review' AND created_at>=?", (now() - 86400,), 0
+        )
         if n_today >= int(policy.get("review.max_reviews_per_day")):
             gw.event("review_skipped_budget", task.id)
-            self.ctx.db.execute("INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) "
-                                "VALUES(?,?,?,?)", ("review_backlog", f"High-impact task {task.id} ({task.kind}) "
-                                "lacks independent review: daily review budget reached", f"review-skip:{task.id}", now()))
+            self.ctx.db.execute(
+                "INSERT OR IGNORE INTO notifications(event_type,text,dedupe_key,created_at) VALUES(?,?,?,?)",
+                (
+                    "review_backlog",
+                    f"High-impact task {task.id} ({task.kind}) lacks independent review: daily review budget reached",
+                    f"review-skip:{task.id}",
+                    now(),
+                ),
+            )
             return
         from .workflows.review import enqueue_required_review
+
         rid = enqueue_required_review(self.ctx, task)
         gw.event("review_enqueued", task.id, review_task=rid, implementer=implementer)
 
     # --- loop ------------------------------------------------------------------------
-    def run(self, *, max_tasks: int | None = None, duration_s: float | None = None, until_idle: bool = True,
-            forever: bool = False, holds_lock: bool = False) -> RunSummary:
+    def run(
+        self,
+        *,
+        max_tasks: int | None = None,
+        duration_s: float | None = None,
+        until_idle: bool = True,
+        forever: bool = False,
+        holds_lock: bool = False,
+    ) -> RunSummary:
         """Run tasks. Supervised mode requires a bound (max_tasks or duration_s)."""
         if forever and self.ctx.settings.mode != "unattended":
             raise RuntimeError("`forever` requires system.mode = 'unattended' (see docs/deployment.md)")

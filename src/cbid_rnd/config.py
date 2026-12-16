@@ -5,6 +5,7 @@ Non-secret settings come from the packaged defaults (cbid_rnd/defaults/default.t
 $CBID_CONFIG. The working root is the explicit argument, else $CBID_ROOT, else the current directory.
 Secrets are read only from the process environment or <root>/.env and are never written to config or logs.
 """
+
 from __future__ import annotations
 
 import copy

@@ -1,5 +1,6 @@
 """Strict loader/validator for the context policy (packaged defaults/context_policy.toml, optionally replaced by
 <root>/config/context_policy.toml and overlaid by <root>/config/context_policy.local.toml). Invalid policy => startup fails."""
+
 from __future__ import annotations
 
 import tomllib
@@ -12,17 +13,33 @@ from .config import deep_merge
 # key -> (type, min, max) ; lists use (list, None, None)
 _SCHEMA: dict[str, dict[str, tuple]] = {
     "invocations": {"max_per_day": (int, 0, 10000), "max_per_task": (int, 1, 50), "max_concurrent": (int, 1, 16)},
-    "context": {"chars_per_token": (float, 1.0, 10.0), "max_input_tokens_est": (int, 500, 1_000_000),
-                "max_input_tokens_est_per_day": (int, 0, 100_000_000), "on_excess": (str, None, None),
-                "unmeasured_provider_overhead_note": (str, None, None)},
+    "context": {
+        "chars_per_token": (float, 1.0, 10.0),
+        "max_input_tokens_est": (int, 500, 1_000_000),
+        "max_input_tokens_est_per_day": (int, 0, 100_000_000),
+        "on_excess": (str, None, None),
+        "unmeasured_provider_overhead_note": (str, None, None),
+    },
     "output": {"max_output_chars": (int, 100, 10_000_000)},
     "retries": {"max_attempts": (int, 1, 10), "max_malformed_repairs": (int, 0, 5)},
     "delegation": {"max_depth": (int, 0, 10), "max_children_per_task": (int, 1, 100)},
     "duration": {"max_task_seconds": (int, 10, 7200), "default_task_seconds": (int, 5, 7200)},
-    "review": {"max_reviews_per_day": (int, 0, 1000), "routine": (list, None, None), "moderate": (list, None, None),
-               "high_impact": (list, None, None)},
-    "cache": {k: (int, 0, 31_536_000) for k in ("source_retrieval_ttl_s", "citation_metadata_ttl_s", "model_result_ttl_s",
-                                                "code_analysis_ttl_s", "competition_page_ttl_s")},
+    "review": {
+        "max_reviews_per_day": (int, 0, 1000),
+        "routine": (list, None, None),
+        "moderate": (list, None, None),
+        "high_impact": (list, None, None),
+    },
+    "cache": {
+        k: (int, 0, 31_536_000)
+        for k in (
+            "source_retrieval_ttl_s",
+            "citation_metadata_ttl_s",
+            "model_result_ttl_s",
+            "code_analysis_ttl_s",
+            "competition_page_ttl_s",
+        )
+    },
     "research": {"max_repeat_query_per_week": (int, 1, 1000)},
     "deterministic": {"kinds": (list, None, None)},
     "permissions": {"allowed_tools": (list, None, None), "allow_writable_workspace": (bool, None, None)},

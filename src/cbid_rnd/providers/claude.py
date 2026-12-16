@@ -5,6 +5,7 @@ Verified flags (claude 2.1.346 --help): -p/--print, --output-format json, --json
 `is_error`, `result`, `structured_output`, `api_error_status`, `terminal_reason`.
 We never pass --dangerously-skip-permissions.
 """
+
 from __future__ import annotations
 
 import json
@@ -47,10 +48,17 @@ class ClaudeProvider(Provider):
             kind = classify_failure(blob)  # usage/auth signals win even with exit code 0 (audit A6)
             if kind == Outcome.ERROR and proc.returncode == 0 and raw:
                 kind = Outcome.MALFORMED
-            return ProviderResult(self.name, kind, text=raw[:2000],
-                                  detail=f"non-JSON CLI output (rc={proc.returncode}): {proc.stderr[-300:]}")
-        meta = {k: obj.get(k) for k in ("session_id", "num_turns", "terminal_reason", "subtype",
-                                        "api_error_status", "duration_api_ms") if k in obj}
+            return ProviderResult(
+                self.name,
+                kind,
+                text=raw[:2000],
+                detail=f"non-JSON CLI output (rc={proc.returncode}): {proc.stderr[-300:]}",
+            )
+        meta = {
+            k: obj.get(k)
+            for k in ("session_id", "num_turns", "terminal_reason", "subtype", "api_error_status", "duration_api_ms")
+            if k in obj
+        }
         usage = obj.get("usage") or {}
         # Claude reports uncached input separately from prompt-cache reads/writes; total input is their sum.
         parts = [usage.get(k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
@@ -64,8 +72,12 @@ class ClaudeProvider(Provider):
         if obj.get("is_error") or proc.returncode:
             blob = f"{text}\n{obj.get('api_error_status')}\n{proc.stderr}"
             status = obj.get("api_error_status")
-            kind = Outcome.AUTH if status in (401, 403) else Outcome.USAGE_LIMIT if status in (429, 529) \
+            kind = (
+                Outcome.AUTH
+                if status in (401, 403)
+                else Outcome.USAGE_LIMIT
+                if status in (429, 529)
                 else classify_failure(blob)
-            return ProviderResult(self.name, kind, text=text[:2000], meta=meta,
-                                  detail=f"claude error: {text[:300]}")
+            )
+            return ProviderResult(self.name, kind, text=text[:2000], meta=meta, detail=f"claude error: {text[:300]}")
         return ProviderResult(self.name, Outcome.OK, text=text, data=obj.get("structured_output"), meta=meta)

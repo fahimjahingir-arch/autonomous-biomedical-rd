@@ -9,6 +9,7 @@ directory, read-write), a small /tmp, /dev/{null,zero,random,urandom} and /proc 
 Not visible: /home, /mnt (Windows drives), /etc, /root, /run, /sys, the repository, credentials. No network
 interfaces other than a down loopback.
 Stdlib only; never imports the cbid_rnd package (it runs before any of it would be trusted)."""
+
 import ctypes
 import json
 import os
@@ -29,7 +30,7 @@ def die(msg: str) -> None:
 
 
 def mount(src, tgt, fstype, flags, data=None) -> None:
-    enc = lambda x: x.encode() if x is not None else None  # noqa: E731
+    enc = lambda x: x.encode() if x is not None else None
     if libc.mount(enc(src), enc(tgt), enc(fstype), ctypes.c_ulong(flags), enc(data)) != 0:
         die(f"mount {src} -> {tgt}: {os.strerror(ctypes.get_errno())}")
 
@@ -56,8 +57,8 @@ def main() -> None:
             os.symlink(target, f"{new}/{name}")
     bind(spec["venv"], new + "/venv", ro=True)  # mounted at /venv: no host path (e.g. /home/...) appears in the jail
     bind(spec["work"], new + "/work", ro=False)
-    os.makedirs(new + "/tmp")
-    mount("tmpfs", new + "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, f"size={int(spec['tmp_mb'])}m,mode=1777")
+    os.makedirs(new + "/tmp")  # noqa: S108 - a private tmpfs inside the jail's mount namespace
+    mount("tmpfs", new + "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, f"size={int(spec['tmp_mb'])}m,mode=1777")  # noqa: S108
     os.makedirs(new + "/dev")
     mount("tmpfs", new + "/dev", "tmpfs", MS_NOSUID | MS_NOEXEC, "size=64k,mode=755")
     for dev in ("null", "zero", "random", "urandom"):
@@ -76,13 +77,26 @@ def main() -> None:
     os.rmdir("/.oldroot")
     mount(None, "/", None, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV)
     lim = spec["limits"]
-    for res, val in ((resource.RLIMIT_AS, lim["memory_bytes"]), (resource.RLIMIT_CPU, lim["cpu_s"]),
-                     (resource.RLIMIT_FSIZE, lim["file_bytes"]), (resource.RLIMIT_NOFILE, lim["open_files"]),
-                     (resource.RLIMIT_NPROC, lim["processes"]), (resource.RLIMIT_CORE, 0)):
+    for res, val in (
+        (resource.RLIMIT_AS, lim["memory_bytes"]),
+        (resource.RLIMIT_CPU, lim["cpu_s"]),
+        (resource.RLIMIT_FSIZE, lim["file_bytes"]),
+        (resource.RLIMIT_NOFILE, lim["open_files"]),
+        (resource.RLIMIT_NPROC, lim["processes"]),
+        (resource.RLIMIT_CORE, 0),
+    ):
         resource.setrlimit(res, (val, val))
     os.chdir("/work")
-    argv = ["/usr/bin/setpriv", "--no-new-privs", "--bounding-set=-all", "--inh-caps=-all", "--",
-            "/venv/bin/" + spec["python_name"], "-I", spec["script"]]
+    argv = [
+        "/usr/bin/setpriv",
+        "--no-new-privs",
+        "--bounding-set=-all",
+        "--inh-caps=-all",
+        "--",
+        "/venv/bin/" + spec["python_name"],
+        "-I",
+        spec["script"],
+    ]
     pid = os.fork()  # this process stays as the jail's pid 1 and reports how the script ended
     if pid == 0:
         try:
@@ -102,5 +116,5 @@ if __name__ == "__main__":
         main()
     except SystemExit:
         raise
-    except BaseException as e:  # noqa: BLE001 - any setup error must stop before the script runs
+    except BaseException as e:
         die(f"{type(e).__name__}: {e}")

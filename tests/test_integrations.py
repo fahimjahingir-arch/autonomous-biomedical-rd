@@ -1,4 +1,5 @@
 """Gmail and Telegram integrations (mock transports, no credentials) and the CLI."""
+
 from __future__ import annotations
 
 import json
@@ -6,15 +7,23 @@ import os
 
 import pytest
 
-from cbid_rnd.integrations.gmail import (DryRunGmailTransport, MockGmailTransport, OutreachError, OutreachManager,
-                                         categorize_reply, detect_phi)
+from cbid_rnd.integrations.gmail import (
+    DryRunGmailTransport,
+    MockGmailTransport,
+    OutreachError,
+    OutreachManager,
+    categorize_reply,
+    detect_phi,
+)
 from cbid_rnd.integrations.telegram import HttpTelegramTransport, MockTelegramTransport, TelegramBot
 from cbid_rnd.models import TaskSpec
 from conftest import ScriptedProvider, make_ctx
 
-BODY = ("Dear Dr. Rivera,\n\nI am an undergraduate biomedical engineering student at Example University exploring early "
-        "sepsis recognition in emergency departments. Your published work on ED triage is directly relevant. Would "
-        "you be open to a 20-minute conversation about current workflow limitations?\n\nThank you,\nAlex Student")
+BODY = (
+    "Dear Dr. Rivera,\n\nI am an undergraduate biomedical engineering student at Example University exploring early "
+    "sepsis recognition in emergency departments. Your published work on ED triage is directly relevant. Would "
+    "you be open to a 20-minute conversation about current workflow limitations?\n\nThank you,\nAlex Student"
+)
 
 
 @pytest.fixture
@@ -25,8 +34,13 @@ def gctx(root):
 
 
 def contact(om, email="rivera@hospital.example.org"):
-    return om.add_contact("Dr. A. Rivera", email, "https://hospital.example.org/faculty/rivera",
-                          affiliation="Example Hospital", role="Emergency physician")
+    return om.add_contact(
+        "Dr. A. Rivera",
+        email,
+        "https://hospital.example.org/faculty/rivera",
+        affiliation="Example Hospital",
+        role="Emergency physician",
+    )
 
 
 # --- Gmail ------------------------------------------------------------------------------------------
@@ -83,12 +97,15 @@ def test_rejection_marks_communication(gctx):
     assert c.db.scalar("SELECT status FROM communications WHERE id=?", (comm,)) == "rejected"
 
 
-@pytest.mark.parametrize("body, match", [
-    ("Patient name: John, MRN: 1234567", "patient-identifiable"),
-    ("As we discussed at the conference, " + BODY, "familiarity"),
-    ("Writing on behalf of Johns Hopkins CBID. " + BODY, "familiarity"),
-    ("I am a physician researching this area. " + BODY, "familiarity"),
-])
+@pytest.mark.parametrize(
+    "body, match",
+    [
+        ("Patient name: John, MRN: 1234567", "patient-identifiable"),
+        ("As we discussed at the conference, " + BODY, "familiarity"),
+        ("Writing on behalf of Johns Hopkins CBID. " + BODY, "familiarity"),
+        ("I am a physician researching this area. " + BODY, "familiarity"),
+    ],
+)
 def test_drafting_guards(gctx, body, match):
     c, t, om = gctx
     with pytest.raises(OutreachError, match=match):
@@ -120,8 +137,11 @@ def test_reply_sync_categorize_redact_notify(gctx):
     comm = om.propose_message(k, "Question", BODY)
     c.approvals.approve(c.db.scalar("SELECT approval_id FROM communications WHERE id=?", (comm,)), "human")
     thread = om.send(comm)["thread_id"]
-    t.add_reply(thread, "rivera@hospital.example.org", "Happy to talk. Our biggest problem is alert fatigue. "
-                                                        "E.g. patient DOB: 01/02/1950 had 14 alerts.")
+    t.add_reply(
+        thread,
+        "rivera@hospital.example.org",
+        "Happy to talk. Our biggest problem is alert fatigue. E.g. patient DOB: 01/02/1950 had 14 alerts.",
+    )
     new = om.sync_replies()
     assert len(new) == 1 and new[0]["category"] == "interested" and new[0]["phi_redacted"]
     stored = c.db.scalar("SELECT body FROM communications WHERE direction='inbound'")
@@ -169,8 +189,11 @@ def upd(uid, text, n=1):
 
 @pytest.fixture
 def bot(root):
-    c = make_ctx(root, {"claude": ScriptedProvider("claude"), "codex": ScriptedProvider("codex")},
-                 extra={"telegram": {"allowed_user_ids": [42]}})
+    c = make_ctx(
+        root,
+        {"claude": ScriptedProvider("claude"), "codex": ScriptedProvider("codex")},
+        extra={"telegram": {"allowed_user_ids": [42]}},
+    )
     t = MockTelegramTransport()
     return c, t, TelegramBot(c, t)
 
@@ -188,8 +211,23 @@ def test_empty_allowlist_refuses_everyone(root):
     assert TelegramBot(c, t).handle_update(upd(42, "/status")) is None and t.sent == []
 
 
-@pytest.mark.parametrize("cmd", ["/status", "/projects", "/tasks", "/progress", "/report", "/approvals", "/errors",
-                                 "/providers", "/budget", "/metrics", "/help", "/nonsense"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "/status",
+        "/projects",
+        "/tasks",
+        "/progress",
+        "/report",
+        "/approvals",
+        "/errors",
+        "/providers",
+        "/budget",
+        "/metrics",
+        "/help",
+        "/nonsense",
+    ],
+)
 def test_all_commands_respond(bot, cmd):
     c, t, b = bot
     reply = b.handle_update(upd(42, cmd))
@@ -240,6 +278,7 @@ def test_http_transport_validates_token_and_hides_it():
 # --- CLI ----------------------------------------------------------------------------------------------
 def test_cli_end_to_end(root, monkeypatch, capsys):
     from cbid_rnd.cli import main
+
     monkeypatch.setenv("CBID_ROOT", str(root))
     assert main(["init"]) == 0
     assert main(["task", "add", "echo", "cli echo", "--payload", '{"message": "hi"}', "--priority", "99"]) == 0
@@ -251,10 +290,26 @@ def test_cli_end_to_end(root, monkeypatch, capsys):
     assert main(["run", "--max-tasks", "1"]) == 0
     assert main(["task", "show", tid]) == 0
     assert '"echo": "hi"' in capsys.readouterr().out
-    for cmd in (["status"], ["integrity"], ["metrics"], ["policy"], ["cache", "stats"], ["providers"],
-                ["approvals", "list"], ["projects"], ["audit"], ["notifications"], ["recover"], ["backup"],
-                ["manifest", tid], ["funnel"], ["funnel", "needs"], ["effort"], ["worklog"],
-                ["worklog", "add", "--minutes", "5", "--activity", "test"]):
+    for cmd in (
+        ["status"],
+        ["integrity"],
+        ["metrics"],
+        ["policy"],
+        ["cache", "stats"],
+        ["providers"],
+        ["approvals", "list"],
+        ["projects"],
+        ["audit"],
+        ["notifications"],
+        ["recover"],
+        ["backup"],
+        ["manifest", tid],
+        ["funnel"],
+        ["funnel", "needs"],
+        ["effort"],
+        ["worklog"],
+        ["worklog", "add", "--minutes", "5", "--activity", "test"],
+    ):
         assert main(cmd) == 0, cmd
     assert main(["run", "--forever"]) == 1  # supervised mode refuses unbounded runs
     assert main(["approvals", "approve"]) == 2
@@ -263,6 +318,7 @@ def test_cli_end_to_end(root, monkeypatch, capsys):
 
 def test_cli_competition_source_file_is_idempotent(root, monkeypatch, capsys):
     from cbid_rnd.cli import main
+
     monkeypatch.setenv("CBID_ROOT", str(root))
     assert main(["init"]) == 0
     (root / "page.html").write_text("<p>Rules</p>")

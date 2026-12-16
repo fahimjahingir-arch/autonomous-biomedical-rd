@@ -1,4 +1,5 @@
 """Task-kind -> handler registry. Roles are configurable workflows, not long-running processes."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -6,16 +7,22 @@ from typing import Any
 from ..db import dumps, now
 from ..scheduler import Context, Handler, PermanentTaskError
 from ..task_queue import Task
-from .common import call_model
 from .campaign import campaign_compare, deep_dossier, engineering_compute
-from .research_loop import experiment_analysis, experiment_design, experiment_run
+from .common import call_model
 from .competition import competition_requirements
 from .director import director_plan
 from .evaluation import discover_opportunities, score_projects
-from .funnel import (concept_develop, feasibility_analysis, funnel_advance, funnel_finalize, funnel_harvest,
-                     funnel_screen)
+from .funnel import (
+    concept_develop,
+    feasibility_analysis,
+    funnel_advance,
+    funnel_finalize,
+    funnel_harvest,
+    funnel_screen,
+)
 from .reporting import daily_report, weekly_report
 from .research import extract_evidence, literature_search, verify_citations
+from .research_loop import experiment_analysis, experiment_design, experiment_run
 from .review import cross_review
 
 
@@ -27,9 +34,17 @@ def llm_task(ctx: Context, task: Task) -> dict[str, Any]:
         raise PermanentTaskError("payload.prompt required")
     out = call_model(ctx, task, prompt, schema=task.payload.get("schema"), checkpoint="llm")
     if task.payload.get("record"):
-        ctx.db.execute("INSERT INTO findings(project_id,task_id,statement,evidence_level,provider,created_at) "
-                       "VALUES(?,?,?,?,?,?)", (task.project_id, task.id, (out.result.text or dumps(out.result.data))[:4000],
-                                               "model_hypothesis", out.provider, now()))
+        ctx.db.execute(
+            "INSERT INTO findings(project_id,task_id,statement,evidence_level,provider,created_at) VALUES(?,?,?,?,?,?)",
+            (
+                task.project_id,
+                task.id,
+                (out.result.text or dumps(out.result.data))[:4000],
+                "model_hypothesis",
+                out.provider,
+                now(),
+            ),
+        )
     return {"provider": out.provider, "text": out.result.text[:20000], "data": out.result.data}
 
 

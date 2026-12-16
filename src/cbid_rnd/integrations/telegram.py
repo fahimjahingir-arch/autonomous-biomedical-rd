@@ -4,13 +4,15 @@ Security: only numeric user IDs listed in telegram.allowed_user_ids are served; 
 ignored (and audited). The bot token comes only from TELEGRAM_BOT_TOKEN (env or .env). The transport
 is injectable so everything is testable without real credentials.
 """
+
 from __future__ import annotations
 
 import json
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Callable, Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from ..approvals import ApprovalError
 from ..db import now
@@ -36,9 +38,11 @@ class HttpTelegramTransport:
 
     def _call(self, method: str, payload: dict) -> Any:
         data = json.dumps(payload).encode()
-        req = urllib.request.Request(f"{self._base}/{method}", data=data, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(  # noqa: S310 - fixed https base
+            f"{self._base}/{method}", data=data, headers={"Content-Type": "application/json"}
+        )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:  # noqa: S310 - fixed https base
                 body = json.loads(resp.read())
         except urllib.error.HTTPError as e:
             # Never include the URL (it contains the token) in errors.
@@ -94,11 +98,22 @@ class TelegramBot:
         self.transport = transport
         self.allowed = {int(x) for x in ctx.settings.get("telegram.allowed_user_ids", [])}
         self.commands: dict[str, Callable[[list[str], int], str]] = {
-            "status": self.cmd_status, "projects": self.cmd_projects, "tasks": self.cmd_tasks,
-            "progress": self.cmd_progress, "report": self.cmd_report, "approvals": self.cmd_approvals,
-            "approve": self.cmd_approve, "reject": self.cmd_reject, "pause": self.cmd_pause,
-            "resume": self.cmd_resume, "errors": self.cmd_errors, "providers": self.cmd_providers,
-            "budget": self.cmd_budget, "metrics": self.cmd_metrics, "help": lambda a, u: HELP, "start": lambda a, u: HELP,
+            "status": self.cmd_status,
+            "projects": self.cmd_projects,
+            "tasks": self.cmd_tasks,
+            "progress": self.cmd_progress,
+            "report": self.cmd_report,
+            "approvals": self.cmd_approvals,
+            "approve": self.cmd_approve,
+            "reject": self.cmd_reject,
+            "pause": self.cmd_pause,
+            "resume": self.cmd_resume,
+            "errors": self.cmd_errors,
+            "providers": self.cmd_providers,
+            "budget": self.cmd_budget,
+            "metrics": self.cmd_metrics,
+            "help": lambda a, u: HELP,
+            "start": lambda a, u: HELP,
         }
 
     # --- dispatch ----------------------------------------------------------------------------
@@ -116,7 +131,9 @@ class TelegramBot:
             return None  # silent: do not confirm the bot's existence to strangers
         if chat_obj.get("type", "private") != "private" or int(chat) != int(user):
             # responses contain project/approval data: private chats with the authorized user only (audit C5)
-            self.ctx.db.audit(f"telegram:{user}", "telegram.non_private_chat_refused", None, chat_type=chat_obj.get("type"))
+            self.ctx.db.audit(
+                f"telegram:{user}", "telegram.non_private_chat_refused", None, chat_type=chat_obj.get("type")
+            )
             return None
         if not text.startswith("/"):
             reply = "Send /help for commands."
@@ -128,9 +145,14 @@ class TelegramBot:
                 reply = handler(parts[1:], int(user)) if handler else f"Unknown command /{cmd}. /help"
             except (ApprovalError, QueueError, ValueError) as e:
                 reply = f"Error: {e}"
-            self.ctx.db.audit(f"telegram:{user}", "telegram.command", cmd if handler else "unknown",
-                              approval_id=parts[1].lstrip("#") if cmd in ("approve", "reject") and len(parts) > 1
-                              and parts[1].lstrip("#").isdigit() else None)
+            self.ctx.db.audit(
+                f"telegram:{user}",
+                "telegram.command",
+                cmd if handler else "unknown",
+                approval_id=parts[1].lstrip("#")
+                if cmd in ("approve", "reject") and len(parts) > 1 and parts[1].lstrip("#").isdigit()
+                else None,
+            )
         self.transport.send_message(chat, reply[:MAX_MSG])
         return reply
 
@@ -171,19 +193,30 @@ class TelegramBot:
     def cmd_status(self, a, u) -> str:
         c = self.ctx.queue.counts()
         paused = "PAUSED" if self.ctx.queue.is_paused() else "running"
-        return f"System: {paused} ({self.ctx.settings.mode})\nTasks: " + ", ".join(f"{k}={v}" for k, v in sorted(c.items()))
+        return f"System: {paused} ({self.ctx.settings.mode})\nTasks: " + ", ".join(
+            f"{k}={v}" for k, v in sorted(c.items())
+        )
 
     def cmd_projects(self, a, u) -> str:
         r = rank_portfolio(self.ctx.db)
-        return "\n".join(f"{p['rank']}. {p['title']} - {p['score'] if p['score'] is not None else 'unscored'}" for p in r[:10]) or "No projects yet."
+        return (
+            "\n".join(
+                f"{p['rank']}. {p['title']} - {p['score'] if p['score'] is not None else 'unscored'}" for p in r[:10]
+            )
+            or "No projects yet."
+        )
 
     def cmd_tasks(self, a, u) -> str:
-        rows = self.ctx.db.all("SELECT id, status, title FROM tasks WHERE status IN ('running','pending','awaiting_approval',"
-                               "'paused','blocked') ORDER BY priority DESC LIMIT 15")
+        rows = self.ctx.db.all(
+            "SELECT id, status, title FROM tasks WHERE status IN ('running','pending','awaiting_approval',"
+            "'paused','blocked') ORDER BY priority DESC LIMIT 15"
+        )
         return "\n".join(f"{r['id']} [{r['status']}] {r['title']}" for r in rows) or "No active tasks."
 
     def cmd_progress(self, a, u) -> str:
-        rows = self.ctx.db.all("SELECT title, finished_at FROM tasks WHERE status='succeeded' ORDER BY finished_at DESC LIMIT 10")
+        rows = self.ctx.db.all(
+            "SELECT title, finished_at FROM tasks WHERE status='succeeded' ORDER BY finished_at DESC LIMIT 10"
+        )
         return "\n".join(f"- {r['title']}" for r in rows) or "Nothing completed yet."
 
     def cmd_report(self, a, u) -> str:
@@ -222,24 +255,33 @@ class TelegramBot:
         out = []
         for name in ("claude", "codex"):
             state, until, reason = self.ctx.router.status(name)
-            out.append(f"{name}: {state}" + (f" until {time.strftime('%H:%M', time.localtime(until))}" if until else "")
-                       + (f" ({reason[:80]})" if reason and state != "available" else ""))
+            out.append(
+                f"{name}: {state}"
+                + (f" until {time.strftime('%H:%M', time.localtime(until))}" if until else "")
+                + (f" ({reason[:80]})" if reason and state != "available" else "")
+            )
         return "\n".join(out)
 
     def cmd_metrics(self, a, u) -> str:
         from ..gateway import efficiency_metrics
+
         m = efficiency_metrics(self.ctx.db, now() - 86400)
         meas, est = m["measured"], m["estimated"]
-        return ("24h MEASURED: invocations {model_invocations} (failed {failed_invocations}); avoided: cache "
-                "{invocations_avoided_cache}, dedup {invocations_avoided_dedup}, deterministic "
-                "{invocations_avoided_deterministic}; hit rate {cache_hit_rate}; reviews {cross_model_reviews}; "
-                "retries {task_retries}; deliverables {completed_deliverables}\n").format(**meas) + \
-               f"ESTIMATED input context: ~{est['input_context_tokens_est']} tokens (excludes provider-side context)"
+        return (
+            "24h MEASURED: invocations {model_invocations} (failed {failed_invocations}); avoided: cache "
+            "{invocations_avoided_cache}, dedup {invocations_avoided_dedup}, deterministic "
+            "{invocations_avoided_deterministic}; hit rate {cache_hit_rate}; reviews {cross_model_reviews}; "
+            "retries {task_retries}; deliverables {completed_deliverables}\n"
+        ).format(
+            **meas
+        ) + f"ESTIMATED input context: ~{est['input_context_tokens_est']} tokens (excludes provider-side context)"
 
     def cmd_budget(self, a, u) -> str:
         since = now() - 86400
         s = self.ctx.settings
-        return (f"24h provider invocations: {self.ctx.db.usage_since('invocation', since):.0f}/"
-                f"{s.get('budgets.max_provider_invocations_per_day')}\n24h model seconds: "
-                f"{self.ctx.db.usage_since('seconds', since):.0f}/{s.get('budgets.max_provider_seconds_per_day')}\n"
-                "Spending: $0 (no paid APIs; any expenditure requires approval)")
+        return (
+            f"24h provider invocations: {self.ctx.db.usage_since('invocation', since):.0f}/"
+            f"{s.get('budgets.max_provider_invocations_per_day')}\n24h model seconds: "
+            f"{self.ctx.db.usage_since('seconds', since):.0f}/{s.get('budgets.max_provider_seconds_per_day')}\n"
+            "Spending: $0 (no paid APIs; any expenditure requires approval)"
+        )

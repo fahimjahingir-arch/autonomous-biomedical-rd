@@ -6,16 +6,16 @@ Per invocation, in order:
  8 timeout clamping  9 provider selection & execution (router, concurrency-limited)
  10 output validation (+bounded malformed repair)  11 usage recording  12 checkpoint + cache write
 """
-from __future__ import annotations
 
-import os
+from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from .db import Database, dumps, loads, now
 from .policy import ContextPolicy
@@ -64,8 +64,9 @@ class Cache:
 
     def get(self, namespace: str, key: str, input_version: str | None = None) -> Any:
         key = self._k(namespace, key)
-        row = self.db.one("SELECT value, expires_at, input_version FROM cache_entries WHERE key=? AND namespace=?",
-                          (key, namespace))
+        row = self.db.one(
+            "SELECT value, expires_at, input_version FROM cache_entries WHERE key=? AND namespace=?", (key, namespace)
+        )
         if row is None:
             return None
         if row["expires_at"] <= now() or (input_version is not None and row["input_version"] != input_version):
@@ -78,10 +79,13 @@ class Cache:
         if ttl_s <= 0:
             return
         key = self._k(namespace, key)
-        self.db.execute("INSERT INTO cache_entries(key,namespace,value,input_version,created_at,expires_at) "
-                        "VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
-                        "input_version=excluded.input_version, created_at=excluded.created_at, "
-                        "expires_at=excluded.expires_at", (key, namespace, dumps(value), input_version, now(), now() + ttl_s))
+        self.db.execute(
+            "INSERT INTO cache_entries(key,namespace,value,input_version,created_at,expires_at) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+            "input_version=excluded.input_version, created_at=excluded.created_at, "
+            "expires_at=excluded.expires_at",
+            (key, namespace, dumps(value), input_version, now(), now() + ttl_s),
+        )
 
     def invalidate(self, namespace: str | None = None, key: str | None = None) -> int:
         if key and namespace:
@@ -101,9 +105,9 @@ class Cache:
 class ContextItem:
     id: str
     text: str
-    source: str = "memory"          # policy | task | evidence | memory | file | summary
-    essential: bool = False         # essential items (policy, task, safety, core evidence) are never dropped
-    priority: int = 50              # higher = kept longer when restructuring
+    source: str = "memory"  # policy | task | evidence | memory | file | summary
+    essential: bool = False  # essential items (policy, task, safety, core evidence) are never dropped
+    priority: int = 50  # higher = kept longer when restructuring
 
 
 @dataclass
@@ -134,7 +138,7 @@ class ContextCompiler:
         and summaries are passed through verbatim: deduping them corrupted code under review (Phase D)."""
         seen: set[str] = set()
         out = []
-        for t, can in zip(texts, dedupable):
+        for t, can in zip(texts, dedupable, strict=True):
             if not can:
                 out.append(t)
                 continue
@@ -148,12 +152,24 @@ class ContextCompiler:
             out.append("\n".join(lines))
         return out
 
-    def compile(self, *, system: str, instructions: str, items: list[ContextItem], schema: dict | None,
-                purpose: str, role: str | None, tools: list[str], writable: bool,
-                routing: dict | None = None) -> CompiledContext:
+    def compile(
+        self,
+        *,
+        system: str,
+        instructions: str,
+        items: list[ContextItem],
+        schema: dict | None,
+        purpose: str,
+        role: str | None,
+        tools: list[str],
+        writable: bool,
+        routing: dict | None = None,
+    ) -> CompiledContext:
         ordered = sorted(items, key=lambda i: (not i.essential, -i.priority))
-        texts = self._dedupe([system, instructions] + [i.text for i in ordered],
-                             [True, True] + [i.source in self.DEDUPABLE for i in ordered])
+        texts = self._dedupe(
+            [system, instructions] + [i.text for i in ordered],
+            [True, True] + [i.source in self.DEDUPABLE for i in ordered],
+        )
         system_d, instr_d, item_texts = texts[0], texts[1], texts[2:]
         schema_text = json.dumps(schema) if schema else ""
         fixed = self.estimate(system_d + instr_d + schema_text)
@@ -173,21 +189,57 @@ class ContextCompiler:
                     total -= sizes[idx]
                     restructured = True
             if total > self.limit:
-                raise ContextTooLarge(f"estimated {total} tokens > limit {self.limit} even after dropping "
-                                      "non-essential items; task must be split or summarized")
-        body = [instr_d] + [t for t, inc in zip(item_texts, included) if inc and t.strip()]
+                raise ContextTooLarge(
+                    f"estimated {total} tokens > limit {self.limit} even after dropping "
+                    "non-essential items; task must be split or summarized"
+                )
+        body = [instr_d] + [t for t, inc in zip(item_texts, included, strict=True) if inc and t.strip()]
         prompt = "\n\n".join(body)
-        manifest = [{"id": "system", "source": "policy", "chars": len(system_d), "est_tokens": self.estimate(system_d),
-                     "essential": True, "included": True},
-                    {"id": "instructions", "source": "task", "chars": len(instr_d), "est_tokens": self.estimate(instr_d),
-                     "essential": True, "included": True}]
-        manifest += [{"id": it.id, "source": it.source, "chars": len(t), "est_tokens": s, "essential": it.essential,
-                      "included": inc, **({} if inc else {"reason": "dropped: context limit"})}
-                     for it, t, s, inc in zip(ordered, item_texts, sizes, included)]
-        key = hashlib.sha256(dumps({"purpose": purpose, "role": role, "system": system_d, "prompt": prompt,
-                                    "schema": schema, "tools": sorted(tools), "writable": writable,
-                                    # provider identity/constraints change who may answer (audit A11)
-                                    "routing": routing or {}}).encode()).hexdigest()
+        manifest = [
+            {
+                "id": "system",
+                "source": "policy",
+                "chars": len(system_d),
+                "est_tokens": self.estimate(system_d),
+                "essential": True,
+                "included": True,
+            },
+            {
+                "id": "instructions",
+                "source": "task",
+                "chars": len(instr_d),
+                "est_tokens": self.estimate(instr_d),
+                "essential": True,
+                "included": True,
+            },
+        ]
+        manifest += [
+            {
+                "id": it.id,
+                "source": it.source,
+                "chars": len(t),
+                "est_tokens": s,
+                "essential": it.essential,
+                "included": inc,
+                **({} if inc else {"reason": "dropped: context limit"}),
+            }
+            for it, t, s, inc in zip(ordered, item_texts, sizes, included, strict=True)
+        ]
+        key = hashlib.sha256(
+            dumps(
+                {
+                    "purpose": purpose,
+                    "role": role,
+                    "system": system_d,
+                    "prompt": prompt,
+                    "schema": schema,
+                    "tools": sorted(tools),
+                    "writable": writable,
+                    # provider identity/constraints change who may answer (audit A11)
+                    "routing": routing or {},
+                }
+            ).encode()
+        ).hexdigest()
         return CompiledContext(system_d, prompt, total, manifest, included.count(False), key, restructured)
 
 
@@ -208,19 +260,25 @@ class InvokeSpec:
     tools: list[str] = field(default_factory=list)
     writable: bool = False
     checkpoint: str | None = None
-    cache_namespace: str = "model_result"   # model_result | code_analysis | none
+    cache_namespace: str = "model_result"  # model_result | code_analysis | none
     timeout_s: float | None = None
 
 
 class ModelGateway:
-    def __init__(self, db: Database, policy: ContextPolicy, router: ProviderRouter, cache: Cache | None = None,
-                 checkpoint_store: Any = None):
+    def __init__(
+        self,
+        db: Database,
+        policy: ContextPolicy,
+        router: ProviderRouter,
+        cache: Cache | None = None,
+        checkpoint_store: Any = None,
+    ):
         self.db = db
         self.policy = policy
         self.router = router
         self.cache = cache or Cache(db)
         self.compiler = ContextCompiler(policy)
-        self.checkpoints = checkpoint_store          # TaskQueue (save_checkpoint / checkpoint)
+        self.checkpoints = checkpoint_store  # TaskQueue (save_checkpoint / checkpoint)
         self._sem = threading.BoundedSemaphore(int(policy.get("invocations.max_concurrent")))
         self._inflight: dict[str, threading.Event] = {}
         self._inflight_lock = threading.Lock()
@@ -240,15 +298,37 @@ class ModelGateway:
 
     # --- events / metrics --------------------------------------------------------------------
     def event(self, event: str, task_id: str | None = None, **detail: Any) -> None:
-        self.db.execute("INSERT INTO gateway_events(ts,task_id,event,detail) VALUES(?,?,?,?)",
-                        (now(), task_id, event, dumps(detail) if detail else None))
+        self.db.execute(
+            "INSERT INTO gateway_events(ts,task_id,event,detail) VALUES(?,?,?,?)",
+            (now(), task_id, event, dumps(detail) if detail else None),
+        )
 
-    def _manifest(self, task_id, purpose, cc: CompiledContext | None, outcome: str, exec_id: int | None = None,
-                  key: str = "", items: list | None = None, est: int = 0) -> None:
-        self.db.execute("INSERT INTO context_manifests(task_id,purpose,request_key,items,est_input_tokens,dropped_items,"
-                        "outcome,provider_execution_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (task_id, purpose, cc.key if cc else key, dumps(cc.manifest if cc else items or []),
-                         cc.est_tokens if cc else est, cc.dropped if cc else 0, outcome, exec_id, now()))
+    def _manifest(
+        self,
+        task_id,
+        purpose,
+        cc: CompiledContext | None,
+        outcome: str,
+        exec_id: int | None = None,
+        key: str = "",
+        items: list | None = None,
+        est: int = 0,
+    ) -> None:
+        self.db.execute(
+            "INSERT INTO context_manifests(task_id,purpose,request_key,items,est_input_tokens,dropped_items,"
+            "outcome,provider_execution_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                task_id,
+                purpose,
+                cc.key if cc else key,
+                dumps(cc.manifest if cc else items or []),
+                cc.est_tokens if cc else est,
+                cc.dropped if cc else 0,
+                outcome,
+                exec_id,
+                now(),
+            ),
+        )
 
     # --- budget --------------------------------------------------------------------------------
     def lane_for(self, task_id: str | None) -> str:
@@ -266,12 +346,16 @@ class ModelGateway:
             return
         since = now() - 86400
         # never zero: a reserve larger than the ceiling still leaves interactive work one call
-        cap = max(1, int(self.policy.get("invocations.max_per_day")) - int(self.policy.get("lanes.reserve_for_research")))
+        cap = max(
+            1, int(self.policy.get("invocations.max_per_day")) - int(self.policy.get("lanes.reserve_for_research"))
+        )
         used = self.db.usage_since("lane:interactive", since) + self.db.usage_since("lane:audit", since)
         if used >= cap:
             self.event("lane_blocked", None, lane=lane, used=used, cap=cap)
-            raise BudgetExceeded(f"{lane} lane cap reached ({used:.0f}/{cap}); the rest is reserved for autonomous "
-                                 "research (lanes.reserve_for_research)")
+            raise BudgetExceeded(
+                f"{lane} lane cap reached ({used:.0f}/{cap}); the rest is reserved for autonomous "
+                "research (lanes.reserve_for_research)"
+            )
 
     def _check_budget(self, task_id: str | None, est_tokens: int) -> None:
         since = now() - 86400
@@ -280,17 +364,21 @@ class ModelGateway:
             raise BudgetExceeded(f"policy invocations.max_per_day reached ({used:.0f})")
         tok = self.db.usage_since("est_input_tokens", since)
         if tok + est_tokens > int(self.policy.get("context.max_input_tokens_est_per_day")):
-            raise BudgetExceeded(f"policy context.max_input_tokens_est_per_day would be exceeded ({tok:.0f}+{est_tokens})")
+            raise BudgetExceeded(
+                f"policy context.max_input_tokens_est_per_day would be exceeded ({tok:.0f}+{est_tokens})"
+            )
         if task_id is not None:
-            n = self.db.scalar("SELECT count(*) FROM resource_usage WHERE kind='invocation' AND task_id=?",
-                               (task_id,), 0)
+            n = self.db.scalar(
+                "SELECT count(*) FROM resource_usage WHERE kind='invocation' AND task_id=?", (task_id,), 0
+            )
             if n >= int(self.policy.get("invocations.max_per_task")):
                 self.event("retry_cap_reached", task_id, invocations=n)
                 raise RetryCapReached(f"task already used {n} invocations (policy invocations.max_per_task)")
 
     # --- main entry point ------------------------------------------------------------------------
-    def invoke(self, spec: InvokeSpec, *, task_id: str | None = None, task_kind: str | None = None,
-               workdir=None) -> ExecutionOutcome:
+    def invoke(
+        self, spec: InvokeSpec, *, task_id: str | None = None, task_kind: str | None = None, workdir=None
+    ) -> ExecutionOutcome:
         # 1. deterministic eligibility
         if task_kind and self.policy.is_deterministic(task_kind):
             self.event("deterministic_violation", task_id, kind=task_kind)
@@ -307,13 +395,27 @@ class ModelGateway:
             raise PermissionDenied("writable workspace not permitted by policy")
         # 3. context compilation
         try:
-            cc = self.compiler.compile(system=spec.system, instructions=spec.instructions, items=spec.items,
-                                       schema=spec.schema, purpose=spec.purpose, role=spec.role, tools=spec.tools,
-                                       writable=spec.writable, routing=self._routing(spec))
+            cc = self.compiler.compile(
+                system=spec.system,
+                instructions=spec.instructions,
+                items=spec.items,
+                schema=spec.schema,
+                purpose=spec.purpose,
+                role=spec.role,
+                tools=spec.tools,
+                writable=spec.writable,
+                routing=self._routing(spec),
+            )
         except ContextTooLarge as e:
             self.event("context_rejected", task_id, error=str(e))
-            self._manifest(task_id, spec.purpose, None, "rejected_context", key="-",
-                           items=[{"id": i.id, "chars": len(i.text)} for i in spec.items])
+            self._manifest(
+                task_id,
+                spec.purpose,
+                None,
+                "rejected_context",
+                key="-",
+                items=[{"id": i.id, "chars": len(i.text)} for i in spec.items],
+            )
             raise
         if cc.restructured:
             self.event("context_restructured", task_id, dropped=cc.dropped, est_tokens=cc.est_tokens)
@@ -338,7 +440,9 @@ class ModelGateway:
                 self.event("dedup_hit", task_id, purpose=spec.purpose)
                 self._manifest(task_id, spec.purpose, cc, "dedup_hit")
                 return self._finish_hit(hit, spec, task_id, "dedup", cc.key)
-            return self.invoke(spec, task_id=task_id, task_kind=task_kind, workdir=workdir)  # original failed: try ourselves
+            return self.invoke(
+                spec, task_id=task_id, task_kind=task_kind, workdir=workdir
+            )  # original failed: try ourselves
         try:
             # 6. cache
             hit = self._cache_lookup(spec, cc)
@@ -366,8 +470,10 @@ class ModelGateway:
         return min(timeout, remaining)
 
     def _cache_ttl(self, ns: str) -> int:
-        return {"model_result": int(self.policy.get("cache.model_result_ttl_s")),
-                "code_analysis": int(self.policy.get("cache.code_analysis_ttl_s"))}.get(ns, 0)
+        return {
+            "model_result": int(self.policy.get("cache.model_result_ttl_s")),
+            "code_analysis": int(self.policy.get("cache.code_analysis_ttl_s")),
+        }.get(ns, 0)
 
     def _cache_lookup(self, spec: InvokeSpec, cc: CompiledContext) -> dict | None:
         if spec.cache_namespace == "none" or self._cache_ttl(spec.cache_namespace) <= 0:
@@ -375,12 +481,21 @@ class ModelGateway:
         return self.cache.get(spec.cache_namespace, cc.key)
 
     def _from_saved(self, saved: dict, source: str) -> ExecutionOutcome:
-        return ExecutionOutcome(ProviderResult(saved["provider"], Outcome.OK, text=saved.get("text", ""),
-                                               data=saved.get("data"), meta={"served_from": source}),
-                                saved["provider"], [(source, "ok")])
+        return ExecutionOutcome(
+            ProviderResult(
+                saved["provider"],
+                Outcome.OK,
+                text=saved.get("text", ""),
+                data=saved.get("data"),
+                meta={"served_from": source},
+            ),
+            saved["provider"],
+            [(source, "ok")],
+        )
 
-    def _finish_hit(self, hit: dict, spec: InvokeSpec, task_id: str | None, source: str,
-                    request_key: str | None = None) -> ExecutionOutcome:
+    def _finish_hit(
+        self, hit: dict, spec: InvokeSpec, task_id: str | None, source: str, request_key: str | None = None
+    ) -> ExecutionOutcome:
         if task_id and spec.checkpoint and self.checkpoints is not None:
             self.checkpoints.save_checkpoint(task_id, spec.checkpoint, {**hit, "request_key": request_key})
         return self._from_saved(hit, source)
@@ -394,20 +509,33 @@ class ModelGateway:
             est = self.compiler.estimate(cc.system + prompt + (json.dumps(spec.schema) if spec.schema else ""))
             timeout = self._clamp_to_time_budget(timeout)
             try:
-                self._check_budget(task_id, est)                                                         # 7
+                self._check_budget(task_id, est)  # 7
             except BudgetExceeded as e:
                 self.event("budget_blocked", task_id, error=str(e))
                 self._manifest(task_id, spec.purpose, cc, "budget_blocked")
                 raise
-            req = ProviderRequest(prompt=prompt, purpose=spec.purpose, system=cc.system, output_schema=spec.schema,
-                                  timeout_s=timeout, cwd=workdir, tools=list(spec.tools), writable=spec.writable)
+            req = ProviderRequest(
+                prompt=prompt,
+                purpose=spec.purpose,
+                system=cc.system,
+                output_schema=spec.schema,
+                timeout_s=timeout,
+                cwd=workdir,
+                tools=list(spec.tools),
+                writable=spec.writable,
+            )
             try:
-                with self._sem:                                                                            # concurrency
-                    out = self.router.execute(req, role=spec.role, preferred=spec.preferred,                 # 9
-                                              allow_fallback=spec.allow_fallback, exclude=spec.exclude,
-                                              task_id=task_id,
-                                              budget_check=lambda: self._reserve(task_id, est),
-                                              _gateway_token=_GATEWAY_TOKEN)
+                with self._sem:  # concurrency
+                    out = self.router.execute(
+                        req,
+                        role=spec.role,
+                        preferred=spec.preferred,  # 9
+                        allow_fallback=spec.allow_fallback,
+                        exclude=spec.exclude,
+                        task_id=task_id,
+                        budget_check=lambda est=est: self._reserve(task_id, est),
+                        _gateway_token=_GATEWAY_TOKEN,
+                    )
             except BudgetExceeded as e:
                 self.event("budget_blocked", task_id, error=str(e))
                 self._manifest(task_id, spec.purpose, cc, "budget_blocked")
@@ -425,7 +553,7 @@ class ModelGateway:
             self._manifest(task_id, spec.purpose, cc, "invoked", (res.meta or {}).get("execution_id"))
             if res.ok:
                 payload = {"provider": out.provider, "text": res.text, "data": res.data}
-                if task_id and spec.checkpoint and self.checkpoints is not None:                          # 12
+                if task_id and spec.checkpoint and self.checkpoints is not None:  # 12
                     self.checkpoints.save_checkpoint(task_id, spec.checkpoint, {**payload, "request_key": cc.key})
                 if spec.cache_namespace != "none":
                     self.cache.put(spec.cache_namespace, cc.key, payload, self._cache_ttl(spec.cache_namespace))
@@ -433,16 +561,27 @@ class ModelGateway:
             if res.outcome == Outcome.MALFORMED and repairs_left > 0:
                 repairs_left -= 1
                 self.event("malformed_repair", task_id, detail=res.detail[:200])
-                prompt = (cc.prompt + "\n\nYour previous reply was invalid: " + res.detail[:300]
-                          + "\nReply again with ONLY valid JSON matching the schema.")
+                prompt = (
+                    cc.prompt
+                    + "\n\nYour previous reply was invalid: "
+                    + res.detail[:300]
+                    + "\nReply again with ONLY valid JSON matching the schema."
+                )
                 continue
             raise InvocationFailed(f"{out.provider} {res.outcome.value}: {res.detail[:300]}")
 
     # --- health check (CLI doctor) through the gateway --------------------------------------------
     def probe(self, provider: str, timeout_s: float = 120) -> ProviderResult:
-        spec = InvokeSpec(purpose="health_check", instructions='Reply with exactly {"ok": true}', system="",
-                          schema={"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]},
-                          preferred=provider, allow_fallback=False, cache_namespace="none", timeout_s=timeout_s)
+        spec = InvokeSpec(
+            purpose="health_check",
+            instructions='Reply with exactly {"ok": true}',
+            system="",
+            schema={"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]},
+            preferred=provider,
+            allow_fallback=False,
+            cache_namespace="none",
+            timeout_s=timeout_s,
+        )
         try:
             return self.invoke(spec).result
         except InvocationFailed as e:
@@ -454,9 +593,14 @@ class ModelGateway:
 # --------------------------------------------------------------------------------------------
 def efficiency_metrics(db: Database, since: float | None = None) -> dict[str, Any]:
     since = since or 0.0
-    ev = {r["event"]: r["n"] for r in db.all("SELECT event, count(*) n FROM gateway_events WHERE ts>=? GROUP BY event", (since,))}
-    execs = db.all("SELECT outcome, count(*) n, sum(duration_s) s FROM provider_executions WHERE started_at>=? "
-                   "GROUP BY outcome", (since,))
+    ev = {
+        r["event"]: r["n"]
+        for r in db.all("SELECT event, count(*) n FROM gateway_events WHERE ts>=? GROUP BY event", (since,))
+    }
+    execs = db.all(
+        "SELECT outcome, count(*) n, sum(duration_s) s FROM provider_executions WHERE started_at>=? GROUP BY outcome",
+        (since,),
+    )
     total = sum(r["n"] for r in execs)
     failed = sum(r["n"] for r in execs if r["outcome"] != "ok")
     hits = ev.get("cache_hit", 0) + ev.get("dedup_hit", 0) + ev.get("checkpoint_hit", 0)
@@ -481,15 +625,16 @@ def efficiency_metrics(db: Database, since: float | None = None) -> dict[str, An
             "context_restructured": ev.get("context_restructured", 0),
             "context_rejected": ev.get("context_rejected", 0),
             "permission_denied": ev.get("permission_denied", 0),
-            "completed_deliverables": db.scalar("SELECT count(*) FROM tasks WHERE status='succeeded' AND finished_at>=?",
-                                                (since,), 0),
+            "completed_deliverables": db.scalar(
+                "SELECT count(*) FROM tasks WHERE status='succeeded' AND finished_at>=?", (since,), 0
+            ),
             "reported_input_tokens": db.usage_since("reported_input_tokens", since) or None,
             "reported_output_tokens": db.usage_since("reported_output_tokens", since) or None,
         },
         "estimated": {
             "input_context_tokens_est": int(db.usage_since("est_input_tokens", since)),
             "note": "chars/token estimate of context WE supply; excludes unmeasured provider-side context "
-                    "(CLI system prompt, auto-loaded instruction files, tool definitions).",
+            "(CLI system prompt, auto-loaded instruction files, tool definitions).",
         },
     }
 
@@ -499,6 +644,9 @@ def budget_utilization(db: Database, policy: ContextPolicy) -> dict[str, Any]:
     inv = db.usage_since("invocation", since)
     tok = db.usage_since("est_input_tokens", since)
     lanes = {ln: int(db.usage_since(f"lane:{ln}", since)) for ln in ("research", "review", "interactive", "audit")}
-    return {"invocations_24h": f"{inv:.0f}/{policy.get('invocations.max_per_day')}",
-            "by_lane_24h": lanes, "reserve_for_research": policy.get("lanes.reserve_for_research"),
-            "est_input_tokens_24h": f"{tok:.0f}/{policy.get('context.max_input_tokens_est_per_day')} (estimate)"}
+    return {
+        "invocations_24h": f"{inv:.0f}/{policy.get('invocations.max_per_day')}",
+        "by_lane_24h": lanes,
+        "reserve_for_research": policy.get("lanes.reserve_for_research"),
+        "est_input_tokens_24h": f"{tok:.0f}/{policy.get('context.max_input_tokens_est_per_day')} (estimate)",
+    }

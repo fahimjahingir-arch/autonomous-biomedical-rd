@@ -1,4 +1,5 @@
 """Safe subprocess execution: argv lists only (no shell), timeouts, process-group termination."""
+
 from __future__ import annotations
 
 import os
