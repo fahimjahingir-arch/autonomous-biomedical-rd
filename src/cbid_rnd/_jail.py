@@ -18,6 +18,18 @@ import sys
 
 MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC = 1, 2, 4, 8
 MS_REMOUNT, MS_BIND, MS_REC, MS_PRIVATE = 32, 4096, 16384, 1 << 18
+MS_NOATIME, MS_NODIRATIME, MS_RELATIME = 1024, 2048, 1 << 21
+# statvfs flag -> mount flag. Inside a user namespace the kernel locks the flags a mount inherited from the host; a
+# bind remount that omits one of them fails with EPERM, so they are carried over. This only ever adds restrictions.
+_INHERITED = (
+    (os.ST_RDONLY, MS_RDONLY),
+    (os.ST_NOSUID, MS_NOSUID),
+    (os.ST_NODEV, MS_NODEV),
+    (os.ST_NOEXEC, MS_NOEXEC),
+    (os.ST_NOATIME, MS_NOATIME),
+    (os.ST_NODIRATIME, MS_NODIRATIME),
+    (os.ST_RELATIME, MS_RELATIME),
+)
 MNT_DETACH = 2
 SYS_PIVOT_ROOT = {"x86_64": 155, "aarch64": 41}.get(os.uname().machine)
 libc = ctypes.CDLL(None, use_errno=True)
@@ -41,7 +53,12 @@ def bind(src: str, tgt: str, ro: bool) -> None:
     else:
         open(tgt, "a").close()
     mount(src, tgt, None, MS_BIND | MS_REC)
-    flags = MS_REMOUNT | MS_BIND | MS_NOSUID | (MS_RDONLY if ro else 0)
+    st = os.statvfs(tgt).f_flag
+    inherited = 0
+    for st_flag, ms_flag in _INHERITED:
+        if st & st_flag:
+            inherited |= ms_flag
+    flags = MS_REMOUNT | MS_BIND | MS_NOSUID | inherited | (MS_RDONLY if ro else 0)
     if libc.mount(None, tgt.encode(), None, ctypes.c_ulong(flags | MS_NODEV), None) != 0:
         mount(None, tgt, None, flags)  # some bind sources do not allow adding nodev; ro/nosuid are still enforced
 
