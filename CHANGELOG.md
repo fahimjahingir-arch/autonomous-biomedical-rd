@@ -21,6 +21,9 @@ private planning documents are not included.
 - HTTP fetcher accepted non-HTTP(S) URL schemes.
 - `outreach.auto_send_policy` values other than `none` were silently accepted; they now fail at startup.
 - MAUDE root-cause summary could raise `TypeError` on records without a root cause.
+- The sandbox jail failed closed on hosts whose `/dev` mount carries locked flags (some CI runners).
+- HTTP cache TTL was chosen by substring match on the URL instead of the parsed host name.
+- SQLite connections and a `/proc` file handle were left open (ResourceWarnings on Python 3.13).
 - Jail tests skipped silently when the jail was broken; `CBID_REQUIRE_SANDBOX=1` makes them fail (set in CI).
 
 ### Removed

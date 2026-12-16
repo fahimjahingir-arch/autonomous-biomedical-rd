@@ -46,7 +46,7 @@ git clone https://github.com/fahimjahingir-arch/autonomous-biomedical-rd
 cd autonomous-biomedical-rd
 uv sync
 uv run cbid demo          # offline: mock providers, synthetic data, about 2 seconds
-uv run pytest             # 239 tests + 8 evaluations, offline
+uv run pytest             # 240 tests + 8 evaluations, offline (5 live tests excluded)
 uv run python -m evals    # evaluation summary table
 ```
 
