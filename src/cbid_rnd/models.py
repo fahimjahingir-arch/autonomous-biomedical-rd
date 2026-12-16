@@ -152,9 +152,13 @@ def extract_json(text: str) -> Any:
         end = text.rfind(closer)
         if start != -1 and end > start:
             candidates.append(text[start : end + 1])
+
+    def _reject_constant(name: str) -> Any:  # NaN/Infinity are not JSON; never let them reach a score
+        raise ValueError(f"non-finite number {name}")
+
     for c in candidates:
         try:
-            return json.loads(c)
+            return json.loads(c, parse_constant=_reject_constant)
         except (json.JSONDecodeError, ValueError):
             continue
     raise ValueError("no parseable JSON in model output")
