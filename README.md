@@ -1,5 +1,7 @@
 # autonomous-biomedical-rd
 
+[![ci](https://github.com/fahimjahingir-arch/autonomous-biomedical-rd/actions/workflows/ci.yml/badge.svg)](https://github.com/fahimjahingir-arch/autonomous-biomedical-rd/actions/workflows/ci.yml)
+
 A durable, policy-enforced orchestrator that runs Claude Code and OpenAI Codex as a research team for early-stage
 medical-device R&D. Every model call passes one gateway that enforces budgets, schema validation and independent
 cross-model review. Claims are kept only when backed by retrieved sources, and consequential actions wait for a human.
