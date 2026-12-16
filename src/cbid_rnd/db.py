@@ -28,13 +28,29 @@ def loads(text: str | None, default: Any = None) -> Any:
     return json.loads(text)
 
 
+# Connections still open, by thread id, so teardown can close them even after their Database was discarded.
+_OPEN: dict[int, list[sqlite3.Connection]] = {}
+_OPEN_LOCK = threading.Lock()
+
+
 class Database:
-    """One SQLite file; one connection per thread (sqlite3 objects are not thread-safe)."""
+    """One SQLite file; one connection per thread (sqlite3 objects are not thread-safe).
+
+    Each thread closes its own connection with close(): worker threads do so when a task ends, the CLI on exit.
+    """
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
+
+    @staticmethod
+    def close_all_in_thread() -> None:
+        """Close every connection the calling thread opened, on any Database (test and eval teardown)."""
+        with _OPEN_LOCK:
+            conns = _OPEN.pop(threading.get_ident(), [])
+        for c in conns:
+            c.close()
 
     # --- connections ------------------------------------------------------
     @property
@@ -48,6 +64,8 @@ class Database:
             c.execute("PRAGMA busy_timeout=30000")
             c.execute("PRAGMA synchronous=NORMAL")
             self._local.conn = c
+            with _OPEN_LOCK:
+                _OPEN.setdefault(threading.get_ident(), []).append(c)
         return c
 
     def close(self) -> None:
@@ -55,6 +73,10 @@ class Database:
         if c is not None:
             c.close()
             self._local.conn = None
+            with _OPEN_LOCK:
+                mine = _OPEN.get(threading.get_ident(), [])
+                if c in mine:
+                    mine.remove(c)
 
     @contextmanager
     def tx(self, immediate: bool = True) -> Iterator[sqlite3.Connection]:

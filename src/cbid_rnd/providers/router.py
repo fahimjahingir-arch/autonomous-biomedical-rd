@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import random
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..config import Settings
 from ..db import Database, dumps, now
@@ -128,7 +129,7 @@ class ProviderRouter:
             pg = r["pgid"]
             if pg:
                 try:
-                    cmd = open(f"/proc/{pg}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+                    cmd = Path(f"/proc/{pg}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
                 except OSError:
                     cmd = ""
                 binaries = [p.binary for p in self.providers.values()]

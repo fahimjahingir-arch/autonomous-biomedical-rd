@@ -297,8 +297,17 @@ def _run(ctx: Context, max_tasks: int = 20) -> Any:
 
 
 def run_demo(root: Path, out: Any = print) -> dict[str, Any]:
-    t0 = time.time()
     ctx, providers, web = build_demo_context(root)
+    try:
+        return _run_demo(ctx, providers, web, root, out)
+    finally:
+        ctx.db.close()
+
+
+def _run_demo(
+    ctx: Context, providers: dict[str, MockProvider], web: SyntheticWeb, root: Path, out: Any
+) -> dict[str, Any]:
+    t0 = time.time()
     q = ctx.queue
     log: list[str] = []
 

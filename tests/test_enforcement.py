@@ -87,7 +87,14 @@ def test_concurrent_identical_requests_deduplicated(root):
     c = make_ctx(root, {"claude": Slow("claude"), "codex": Slow("codex")})
     spec = InvokeSpec(purpose="p", instructions="identical", system="s")
     results = []
-    threads = [threading.Thread(target=lambda: results.append(c.gateway.invoke(spec))) for _ in range(3)]
+
+    def call():
+        try:
+            results.append(c.gateway.invoke(spec))
+        finally:
+            c.db.close()  # each thread closes its own connection
+
+    threads = [threading.Thread(target=call) for _ in range(3)]
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert len(results) == 3 and all(r.result.ok for r in results)

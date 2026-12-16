@@ -10,6 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from cbid_rnd.db import Database
+
 from . import MODULES
 
 
@@ -26,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
         t0 = time.time()
         with tempfile.TemporaryDirectory() as d:
             r = mod.evaluate(Path(d))
+            Database.close_all_in_thread()
         s = r.summary() | {"seconds": round(time.time() - t0, 1)}
         results.append(s)
         failed |= bool(r.regressions)
