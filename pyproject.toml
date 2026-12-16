@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autonomous-biomedical-rd"
+version = "0.1.0"
+description = "Policy-enforced orchestration of Claude Code and Codex CLIs for evidence-grounded biomedical R&D"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Fahim Jahingir" }]
+keywords = ["agentic-ai", "llm-orchestration", "biomedical-engineering", "ai-evaluation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: POSIX :: Linux",
+    "Private :: Do Not Upload",
+]
+# The runtime uses only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# Installed only when real Gmail access is authorized by the human operator.
+gmail = ["google-api-python-client>=2.100", "google-auth-oauthlib>=1.2"]
+
+[project.scripts]
+cbid = "cbid_rnd.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["cbid_rnd*"]
+
+[tool.setuptools.package-data]
+cbid_rnd = ["migrations/*.sql", "defaults/*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "evals"]
+pythonpath = ["tests"]
+markers = [
+    "live: hits real providers or network (deselect with -m 'not live')",
+    "eval: reproducible offline evaluation case (evals/)",
+]
+addopts = "-m 'not live' --strict-markers"
+
+[tool.coverage.run]
+source = ["cbid_rnd"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true

@@ -1,0 +1,36 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.venv-sci/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+credentials/
+token*.json
+client_secret*.json
+
+# Runtime state (databases, logs, caches, model workspaces, generated research output)
+state/
+logs/
+backups/
+workspaces/
+reports/
+research/
+prototypes/
+demo-run/
+*.sqlite3
+*.sqlite3-*
+config/local.toml
+config/context_policy.local.toml

@@ -1,0 +1,99 @@
+# Default configuration. Override locally in config/local.toml (gitignored)
+# or via CBID_CONFIG=/path/to/file.toml. Secrets NEVER go here: use environment / .env.
+
+[system]
+# "supervised": runs must be bounded (--max-tasks / --duration). "unattended": `run --forever` allowed.
+mode = "supervised"
+db_path = "state/cbid.sqlite3"
+log_dir = "logs"
+reports_dir = "reports"
+workspaces_dir = "workspaces"
+backups_dir = "backups"
+
+[providers]
+# Order used when a task does not express a preference.
+default_order = ["claude", "codex"]
+# Subscription-first: strip API-key env vars from provider subprocesses so the CLIs
+# use their logged-in subscription auth and never bill a paid API key.
+strip_api_keys = true
+# Seconds a provider stays marked unavailable after a usage-limit / transient outage.
+usage_limit_cooldown_s = 1800
+auth_failure_cooldown_s = 21600
+unavailable_cooldown_s = 300
+
+[providers.claude]
+binary = "claude"
+enabled = true
+model = ""            # empty = CLI default
+default_timeout_s = 600
+
+[providers.codex]
+binary = "codex"
+enabled = true
+model = ""
+default_timeout_s = 900
+sandbox = "read-only" # never danger-full-access
+
+# Preferred provider per role. Fallback to the other provider applies when the task allows it.
+[roles]
+research_director = "claude"
+clinical_needs = "claude"
+literature = "claude"
+patent_competitive = "codex"
+biomedical_engineering = "codex"
+computational_experimentation = "codex"
+clinical_validation = "claude"
+commercialization = "codex"
+scientific_critic = "codex"
+competition_strategy = "claude"
+
+[scheduler]
+concurrency = 2
+lease_s = 1800
+poll_interval_s = 5
+backoff_base_s = 30
+backoff_max_s = 3600
+max_interruptions = 3
+# Retry attempts, delegation depth/children, invocation and context budgets are controlled by
+# the context policy (defaults/context_policy.toml; single source of truth; see docs/architecture.md#policy).
+
+[budgets]
+# Per rolling 24h window. These are *self-imposed* pacing limits, not a way around provider limits.
+max_provider_seconds_per_day = 14400
+max_tasks_per_run = 25
+
+[approvals]
+default_ttl_hours = 72
+
+[scoring.weights]
+clinical_significance = 0.20
+differentiation_novelty = 0.15
+technical_feasibility = 0.15
+experimental_validation = 0.15
+competition_alignment = 0.10
+commercial_potential = 0.10
+workflow_compatibility = 0.10
+resource_accessibility = 0.05
+
+[scoring.penalties]
+# Points subtracted (0-100 scale) when a flag is set.
+weak_evidence = 10
+saturated_competition = 10
+inaccessible_validation = 10
+unrealistic_manufacturing = 8
+excessive_regulatory = 8
+
+[research]
+user_agent = "cbid-rnd-research/0.1 (non-commercial academic research tool)"
+http_timeout_s = 45
+min_request_interval_s = 0.4
+max_results_per_query = 20
+
+[outreach]
+max_drafts_per_day = 5
+# No automatic sending. A sending policy must be explicitly established by the human director.
+auto_send_policy = "none"
+
+[telegram]
+# Authorized numeric Telegram user IDs; set in config/local.toml. Empty = bot refuses everyone.
+allowed_user_ids = []

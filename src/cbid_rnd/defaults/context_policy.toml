@@ -1,0 +1,73 @@
+# Machine-readable context & execution policy. CONTROLS RUNTIME BEHAVIOUR (docs/architecture.md#policy).
+# Validated strictly at startup by cbid_rnd/policy.py: unknown keys, wrong types or out-of-range
+# values abort startup. Override in <root>/config/context_policy.local.toml (gitignored).
+
+version = 1
+
+[invocations]
+max_per_day = 110                # all model invocations, rolling 24h (60 reserved for research, see [lanes])
+max_per_task = 4                 # hard cap per task across retries (bounds retry storms)
+max_concurrent = 2               # simultaneous model processes
+
+[context]
+chars_per_token = 4.0            # estimate only; providers do not report exact input context to us
+max_input_tokens_est = 30000     # per invocation, estimated, excluding provider-side context
+max_input_tokens_est_per_day = 600000
+on_excess = "restructure"        # restructure (drop non-essential items, then fail if still too big) | reject
+# Provider-side context we cannot measure (system prompt, CLAUDE.md/AGENTS.md auto-loading, tools).
+unmeasured_provider_overhead_note = "Provider-side context (CLI system prompt, auto-loaded instruction files, tool definitions) is not measured; totals are lower bounds."
+
+[output]
+max_output_chars = 60000         # replies longer than this are rejected as malformed
+
+[retries]
+max_attempts = 3                 # queue-level attempts per task
+max_malformed_repairs = 1        # extra invocations allowed for malformed output (within max_per_task)
+
+[delegation]
+max_depth = 3
+max_children_per_task = 10
+
+[duration]
+max_task_seconds = 1800          # provider timeout ceiling for any invocation
+default_task_seconds = 600
+
+[review]
+max_reviews_per_day = 16         # expensive cross-model review is reserved for a few finalists
+# Task kinds by impact. high_impact => automatic independent cross-model review.
+# Funnel: cheap stages are deterministic/routine; only finalists' engineering feasibility is cross-reviewed.
+routine = ["echo", "literature_search", "verify_citations", "daily_report", "weekly_report", "director_plan", "llm",
+           "funnel_harvest", "funnel_screen", "funnel_finalize", "funnel_advance"]
+moderate = ["extract_evidence", "opportunity_discovery", "concept_develop", "score_projects", "deep_dossier",
+            "campaign_compare", "engineering_compute",
+            "experiment_design", "experiment_analysis"]  # campaign reviews are planned explicitly, by value; analysis is itself the independent check
+high_impact = ["feasibility_analysis", "competition_requirements"]
+
+[cache]
+# TTLs in seconds. 0 disables caching for that class.
+source_retrieval_ttl_s = 604800        # 7 days: PubMed/Crossref/ClinicalTrials responses
+citation_metadata_ttl_s = 2592000      # 30 days
+model_result_ttl_s = 1209600           # 14 days: identical compiled context -> reuse result
+code_analysis_ttl_s = 2592000          # keyed by file content hashes, so edits invalidate
+competition_page_ttl_s = 86400
+
+[research]
+max_repeat_query_per_week = 2          # identical literature query beyond this is served from cache only
+
+[deterministic]
+# These kinds never call a model. The gateway refuses model calls from them.
+kinds = ["echo", "literature_search", "verify_citations", "daily_report", "weekly_report", "director_plan",
+         "funnel_harvest", "funnel_finalize", "funnel_advance", "experiment_run"]
+
+[permissions]
+# Claude built-in tools a role may request. Empty = no tools (the default for analysis tasks).
+allowed_tools = []
+allow_writable_workspace = false       # Codex workspace-write requires changing this (and an approval)
+
+[lanes]
+# Every invocation is attributed to a lane: research (process started by an authorized campaign, CBID_LANE=research),
+# review (cross_review tasks), audit (kinds below, or CBID_LANE=audit) or interactive (anything else, e.g.
+# development runs and live tests from an interactive session). interactive + audit may use at most
+# invocations.max_per_day - reserve_for_research in any rolling 24h; research + review may use the whole ceiling.
+reserve_for_research = 60
+audit_kinds = ["competition_requirements", "code_audit"]
